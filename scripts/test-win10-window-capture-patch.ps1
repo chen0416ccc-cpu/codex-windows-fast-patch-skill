@@ -5,6 +5,12 @@ $ErrorActionPreference = 'Stop'
 $patcher = Join-Path $PSScriptRoot 'patch-computer-use-helper-win10.ps1'
 $baseline = '0D89485AE06573C5F65DB35C6E3999C338F2F1B08BEABEA9F9EB429C448E41CD'
 $expected = 'BAF8C5542B41B167EA04BA46C864C445F1365BBC096F1C9646748FCFF3E106E3'
+$skyVersion = '0.7.21'
+if ((Get-FileHash -LiteralPath $HelperPath).Hash -eq 'D8CC8D34C32FD9D84014ECE633A2F181F3118FD9B687CA9CA5791BA24085A27F') {
+  $baseline = 'D8CC8D34C32FD9D84014ECE633A2F181F3118FD9B687CA9CA5791BA24085A27F'
+  $expected = '9192AA5FE33ED1A7CFAE98DD2E27746E413217D7B91116022A30A727C5B6211C'
+  $skyVersion = '0.8.0'
+}
 function Assert-Equal($actual, $wanted, [string]$message) {
   if ($actual -ne $wanted) { throw "$message`: actual=$actual expected=$wanted" }
 }
@@ -20,7 +26,7 @@ try {
   $backupRoot = Join-Path $testRoot 'state'
   New-Item -ItemType Directory -Path (Split-Path -Parent $testHelper) -Force | Out-Null
   Copy-Item -LiteralPath $HelperPath -Destination $testHelper
-  [IO.File]::WriteAllText((Join-Path $skyRoot 'package.json'), '{"version":"0.7.21"}')
+  [IO.File]::WriteAllText((Join-Path $skyRoot 'package.json'), ('{"version":"' + $skyVersion + '"}'))
   $argsForPatch = @{HelperPath=$testHelper; CodexHome=$backupRoot; WindowCapture=$true}
   $before = @(& $patcher @argsForPatch) | Select-Object -Last 1
   Assert-Equal $before.State 'original-patchable' 'overlay input status'
