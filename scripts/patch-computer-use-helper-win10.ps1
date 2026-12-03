@@ -2937,6 +2937,39 @@ $PatchProfiles = @(
 
 $WindowCaptureProfiles = @(
   [ordered]@{
+    Name = '@oai/sky 0.8.0 helper 978003CC / HWND capture overlay'
+    ValidatedDesktopVersion = $null
+    SkyVersion = '0.8.0'
+    OriginalSha256 = '978003CC9EAB90CF23D90E646152406CBF681B09CC78E16164F9E97D5D1FB00A'
+    PatchedSha256 = 'A6DE607E79BFCEA329FEDAC1E010B0B41646D969DE6187935E76C47878F05696'
+    Regions = @(
+      [ordered]@{
+        Name = 'window-cache-key'
+        Offset = 0x3e666
+        OriginalHex = '48898c2408010000'
+        PatchedHex = '4c89a42408010000'
+      },
+      [ordered]@{
+        Name = 'window-crop-origin'
+        Offset = 0x3e69c
+        OriginalHex = '2b7c24742b6c2478'
+        PatchedHex = '31ff31ed90909090'
+      },
+      [ordered]@{
+        Name = 'create-for-window'
+        Offset = 0x3eb22
+        OriginalHex = 'ff5020'
+        PatchedHex = 'ff5018'
+      },
+      [ordered]@{
+        Name = 'window-error-label'
+        Offset = 0x13c538
+        OriginalHex = '494772617068696373436170747572654974656d496e7465726f702e437265617465466f724d6f6e69746f72206661696c6564'
+        PatchedHex = '494772617068696373436170747572654974656d496e7465726f702e437265617465466f7257696e646f7720206661696c6564'
+      }
+    )
+  },
+  [ordered]@{
     Name = '@oai/sky 0.8.0 helper D8CC8D34 / HWND capture overlay'
     ValidatedDesktopVersion = $null
     SkyVersion = '0.8.0'

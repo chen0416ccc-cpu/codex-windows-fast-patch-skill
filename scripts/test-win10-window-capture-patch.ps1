@@ -11,6 +11,11 @@ if ((Get-FileHash -LiteralPath $HelperPath).Hash -eq 'D8CC8D34C32FD9D84014ECE633
   $expected = '9192AA5FE33ED1A7CFAE98DD2E27746E413217D7B91116022A30A727C5B6211C'
   $skyVersion = '0.8.0'
 }
+if ((Get-FileHash -LiteralPath $HelperPath).Hash -eq '978003CC9EAB90CF23D90E646152406CBF681B09CC78E16164F9E97D5D1FB00A') {
+  $baseline = '978003CC9EAB90CF23D90E646152406CBF681B09CC78E16164F9E97D5D1FB00A'
+  $expected = 'A6DE607E79BFCEA329FEDAC1E010B0B41646D969DE6187935E76C47878F05696'
+  $skyVersion = '0.8.0'
+}
 function Assert-Equal($actual, $wanted, [string]$message) {
   if ($actual -ne $wanted) { throw "$message`: actual=$actual expected=$wanted" }
 }
