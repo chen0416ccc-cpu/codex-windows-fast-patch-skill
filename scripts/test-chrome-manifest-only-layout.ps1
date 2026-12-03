@@ -1,0 +1,70 @@
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install-computer-use-local.ps1'), [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'Installer parse failed' }
+foreach ($statement in $ast.EndBlock.Statements) {
+  if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
+    . ([scriptblock]::Create($statement.Extent.Text))
+  }
+}
+$script:checks = 0
+$script:version = '26.1123.92249'
+$script:installerHash = '12BF0600D5EFD75E168FF8E1FDCB435F57813BAAD46BB8AC22C11207A7384988'
+$script:hostHash = 'E56779986FB4284D878E5FA4516B74121D7D6CDB66C03A8E7C856A074217A535'
+$servicePaths = @('C:\fixture\resources\plugins\openai-bundled\plugins\chrome\scripts\browser-service.mjs', 'C:\fixture\cache\scripts\browser-service.mjs')
+$script:missing = $servicePaths
+$script:mismatch = $null
+$script:cacheVersion = $script:version
+function Test-Path { param($LiteralPath, $PathType) return $LiteralPath -notin @($script:missing) }
+function Get-FileHash {
+  param($LiteralPath, $Algorithm)
+  return [pscustomobject]@{ Hash = $(if ($LiteralPath.EndsWith('.mjs')) { $script:installerHash } else { $script:hostHash }) }
+}
+function Get-PluginVersion { param($Root) if ($Root -eq 'C:\fixture\cache') { return $script:cacheVersion }; return $script:version }
+function Test-FilesMatchByContent { param($Left, $Right) return $Left -ne $script:mismatch }
+function Write-Log { param($Message) }
+function Check($Actual, $Expected) {
+  if ($Actual -cne $Expected) { throw "Expected $Expected, got $Actual" }
+  $script:checks++
+}
+function Reject([scriptblock]$Action, [string]$Pattern) {
+  try { & $Action } catch { if ($_.Exception.Message -notlike $Pattern) { throw }; $script:checks++; return }
+  throw 'Expected rejection'
+}
+$inventory = [pscustomobject]@{ PackageResourcesRoot = 'C:\fixture\resources' }
+$cache = 'C:\fixture\cache'
+Check (Get-ChromeNativeHostLayout $cache $inventory) 'manifest-only'
+Check (Get-ChromeNativeHostLayout $cache ([pscustomobject]@{})) 'legacy-v2'
+$script:version = '26.1112.1'
+Check (Get-ChromeNativeHostLayout $cache $inventory) 'legacy-v2'
+$script:version = '26.1123.92249'
+$pinnedHash = $script:installerHash
+$script:installerHash = 'unknown'
+Check (Get-ChromeNativeHostLayout $cache $inventory) 'legacy-v2'
+$script:installerHash = $pinnedHash
+$pinnedHost = $script:hostHash
+$script:hostHash = 'unknown'
+Reject { Get-ChromeNativeHostLayout $cache $inventory } '*host differs*'
+$script:hostHash = $pinnedHost
+foreach ($relative in @('scripts\installManifest.mjs', 'extension-host\windows\x64\extension-host.exe', 'scripts\browser-client.mjs')) {
+  $script:mismatch = Join-Path $cache $relative
+  Reject { Get-ChromeNativeHostLayout $cache $inventory } '*cache differs*'
+}
+foreach ($servicePath in $servicePaths) {
+  $script:missing = @($servicePaths | Where-Object { $_ -ne $servicePath })
+  Reject { Get-ChromeNativeHostLayout $cache $inventory } '*Unexpected plugin-local browser service*'
+}
+$script:missing = $servicePaths
+$script:mismatch = $null
+$script:cacheVersion = 'old'
+Reject { Get-ChromeNativeHostLayout $cache $inventory } '*cache version differs*'
+$script:cacheVersion = $script:version
+function Get-ChromeNativeHostV2AcceptableResources { throw 'Legacy v2 must not be read or written for pinned manifest-only layout' }
+Update-ChromeNativeHostV2State $cache $inventory 'C:\fixture\home'
+$script:checks++
+Test-ChromeNativeHostV2State $cache $inventory 'C:\fixture\home'
+$script:checks++
+Write-Output "Manifest-only Chrome layout tests passed: $script:checks assertions"

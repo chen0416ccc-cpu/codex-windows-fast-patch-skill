@@ -2747,6 +2747,17 @@ function Invoke-PatchAppAsar {
   }
   Write-Log 'extracting app.asar'
   Invoke-NpxAsar 'extract' $asarPath $extractDir
+  $webviewAsarPath = Join-Path $WorkAppPath 'resources\webview.asar'
+  if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+    $splitExtract = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('extract', $webviewAsarPath, $extractDir)
+    Write-Log "Split webview ASAR extraction: $splitExtract"
+    if (-not (Test-Path -LiteralPath (Join-Path $extractDir 'webview\assets\async\400187.de32c73eb7.js') -PathType Leaf)) {
+      Fail 'Unsupported split webview ASAR layout'
+    }
+    if ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyComputerUseSurfaceAndProxyEnv) {
+      Fail 'This targeted mode is not validated for split webview ASAR; use the complete pinned desktop mode'
+    }
+  }
   $patchers = Write-PatcherFiles $WorkDir
 
   $threadAutomationChanged = $false
@@ -2764,10 +2775,14 @@ function Invoke-PatchAppAsar {
         return $false
       }
       if (-not $threadAutomationChanged) { return $false }
-      $automationRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') `
-        @($asarPath, $extractDir, $newAsarPath, '--all')
+      $automationRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') `
+        @('repack', $asarPath, $extractDir, $newAsarPath)
       Write-Log "Thread automation preserved ASAR layout: $automationRepack"
       Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+      $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+      if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+        Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+      }
       return $true
     }
   }
@@ -2833,7 +2848,7 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js') |
+  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js') |
     ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if (($OnlyModelExperience -or $OnlyBundledMarketplaceCopy) -and $modernModelAsset) {
@@ -2859,10 +2874,14 @@ function Invoke-PatchAppAsar {
       return $false
     }
     Write-Log "repacking $modernScopeName with original unpacked files and shared extents"
-    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') `
-      @($asarPath, $extractDir, $newAsarPath, '--all')
+    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') `
+      @('repack', $asarPath, $extractDir, $newAsarPath)
     Write-Log "$modernScopeName preserved ASAR layout: $modernRepack"
     Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+    $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+      Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+    }
     return $true
   }
 
@@ -3035,10 +3054,14 @@ function Invoke-PatchAppAsar {
       return $false
     }
     Write-Log 'repacking app.asar with original unpacked entries and shared extents'
-    $stateRepacker = Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs'
-    $repackResult = Invoke-NodePatcher $nodePath $stateRepacker @($asarPath, $extractDir, $newAsarPath)
+    $stateRepacker = Join-Path $PSScriptRoot 'split-desktop-asar.cjs'
+    $repackResult = Invoke-NodePatcher $nodePath $stateRepacker @('repack-project', $asarPath, $extractDir, $newAsarPath)
     Write-Log "project/archive preserved layout: $repackResult"
     Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+    $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+      Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+    }
     return $true
   }
 
@@ -3078,7 +3101,7 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js') |
+  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js') |
     ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if ($modernAsset) {
@@ -3118,9 +3141,13 @@ function Invoke-PatchAppAsar {
       return $false
     }
     Write-Log 'repacking pinned app.asar with original unpacked files and shared extents'
-    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') @($asarPath, $extractDir, $newAsarPath, '--all')
+    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('repack', $asarPath, $extractDir, $newAsarPath)
     Write-Log "Pinned desktop preserved ASAR layout: $modernRepack"
     Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+    $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+      Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+    }
     return $true
   }
 
