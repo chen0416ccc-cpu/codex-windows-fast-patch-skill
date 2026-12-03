@@ -488,5 +488,16 @@
         "h=u&&t.computerUse&&c.enabled&&(\"win32\"===o.platform||\"darwin\"===o.platform&&null!=c.paths.serviceAppPath)"
       ]
     }
+  ],
+  "variants": [
+    {
+      "version": "26.1123.13983.0",
+      "files": {
+        "webview/assets/async/400187.de32c73eb7.js": {
+          "file": "webview/assets/async/400187.2ef54b8a93.js",
+          "sha256": "90bd1238254ebca0fc275a885175682f0015d2fbc624953d68968f604b2fbd55"
+        }
+      }
+    }
   ]
 }
