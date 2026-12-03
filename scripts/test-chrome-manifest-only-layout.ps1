@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([ValidateSet('26.1123.92249','26.1123.101703')][string]$PluginVersion = '26.1123.92249')
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $errors = $null
@@ -11,9 +11,10 @@ foreach ($statement in $ast.EndBlock.Statements) {
   }
 }
 $script:checks = 0
-$script:version = '26.1123.92249'
+$script:version = $PluginVersion
 $script:installerHash = '12BF0600D5EFD75E168FF8E1FDCB435F57813BAAD46BB8AC22C11207A7384988'
 $script:hostHash = 'E56779986FB4284D878E5FA4516B74121D7D6CDB66C03A8E7C856A074217A535'
+if ($PluginVersion -eq '26.1123.101703') { $script:hostHash = '8A156C07C5A5DEF4C73A522A6C47603EB106B1787E16C01573C8389A62CB7AB2' }
 $servicePaths = @('C:\fixture\resources\plugins\openai-bundled\plugins\chrome\scripts\browser-service.mjs', 'C:\fixture\cache\scripts\browser-service.mjs')
 $script:missing = $servicePaths
 $script:mismatch = $null
@@ -40,7 +41,7 @@ Check (Get-ChromeNativeHostLayout $cache $inventory) 'manifest-only'
 Check (Get-ChromeNativeHostLayout $cache ([pscustomobject]@{})) 'legacy-v2'
 $script:version = '26.1112.1'
 Check (Get-ChromeNativeHostLayout $cache $inventory) 'legacy-v2'
-$script:version = '26.1123.92249'
+$script:version = $PluginVersion
 $pinnedHash = $script:installerHash
 $script:installerHash = 'unknown'
 Check (Get-ChromeNativeHostLayout $cache $inventory) 'legacy-v2'
