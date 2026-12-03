@@ -1123,7 +1123,16 @@ The Node REPL config builder replaces `env_vars` during Desktop reconciliation. 
 
 Use `python scripts/probe-node-repl-proxy-env.py --pid <root-pid> --pid <current-cua-child-pid>` with x64 Python on x64 Windows to compare proxy variable names without printing their values. Identify the real persistent Desktop root and current `node_repl.exe` or `node.exe ... cua-repl.mjs` children first. The probe reads aligned UTF-16 entries across readable memory regions up to 4 MiB. Success requires the double-null terminator and stable environment pointers; partial/unreadable memory, malformed data or the limit produce `complete=false` and exit 1, with no absence claim. Presence alone does not prove proxy connectivity or browser policy acceptance.
 
+On Desktop `26.1120.5083.0`, the materialized `mcpServers.cua_repl` command uses the package's `node_repl.exe --require-browser-access`. Match the live command and its app-server parent against the manifest. A filter for `node.exe ... cua-repl.mjs` can miss this unified CUA host. Include its `trusted-worker.js` child in the request-side environment check and track the isolated JavaScript kernel separately. On this layout, `-StrictVerifyOnly` can stop at `no current user-local Codex CLI matches` even when the Desktop backend and `CODEX_CLI_PATH` both use the current package. Confirm those live paths before applying the [package-backed runtime diagnosis](#desktop-selects-a-package-backed-cua-runtime).
+
 When the root has the required proxy but its native CUA child loses it, run `scripts/patch_codex_fast_mode_windows_msix.ps1 -OnlyNodeReplProxyEnv -DryRun`. If both the native CUA surface and proxy inheritance are broken, use `-OnlyComputerUseSurfaceAndProxyEnv -DryRun`. These opt-in modes patch only their selected ASAR targets and reject unrelated repair switches. Use the existing signed MSIX and independent installer workflow if deployment is actually needed; a missing proxy in the root requires launch-environment diagnosis instead.
+
+For a proxy-only build, preserve the original ASAR layout. Desktop `26.1117.3838.0`
+has eight unpacked native entries. Repacking an extracted tree with plain
+`asar pack` can move them inside the archive even when their extracted bytes
+compare equal. The proxy-only packer now checks that exactly the selected
+JavaScript entry changed. Before deployment, compare its resulting ASAR with
+the Store source, including unpacked flags, link targets and integrity records.
 
 Run `node scripts/test-node-repl-proxy-env.cjs`, `powershell -NoProfile -File scripts/test-node-repl-proxy-targeted-mode.ps1` and `python -B scripts/test-probe-node-repl-proxy-env.py`. They verify behavior, scope/idempotence/no-write failure paths and synthetic plus task-owned process reads. They do not establish a newly installed Desktop's proxy routing. After a real deployment, verify the CUA child environment and a controlled browser tab. Restarting only its JavaScript kernel does not restart the MCP process.
 
