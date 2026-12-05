@@ -8,12 +8,15 @@ const crypto = require('node:crypto');
 const {transform, resolveManifest} = require('./patch-desktop-261029.cjs');
 const root = process.argv[2];
 const manifest = resolveManifest(rel => fs.existsSync(path.join(root, rel)));
-assert(['26.1103.3517.0', '26.1103.4239.0', '26.1103.7773.0', '26.1106.6628.0'].includes(manifest.version));
-const latest = manifest.version === '26.1106.6628.0';
+assert(['26.1103.3517.0', '26.1103.4239.0', '26.1103.7773.0', '26.1106.6628.0', '26.1123.12889.0', '26.1123.13983.0', '26.1201.5006.0'].includes(manifest.version));
+const december01 = manifest.version === '26.1201.5006.0';
+const november23 = ['26.1123.12889.0', '26.1123.13983.0'].includes(manifest.version);
+const splitLayout = november23 || december01;
+const latest = splitLayout || manifest.version === '26.1106.6628.0';
 let checks = 0;
 const models = ['fixture-model'];
 async function main() {
-  assert.equal(manifest.files.length, latest ? 33 : 29);
+  assert.equal(manifest.files.length, december01 ? 23 : november23 ? 34 : latest ? 33 : 29);
   assert.throws(()=>resolveManifest(()=>false),/Expected one complete/);
   assert.throws(()=>resolveManifest(rel=>rel!==manifest.files[0].file&&fs.existsSync(path.join(root,rel))),/Expected one complete/);
   checks+=3;
@@ -46,8 +49,9 @@ async function main() {
         assert.equal(vm.runInNewContext(edit.after, context), false); checks += 3;
       }
       if (edit.kind === 'ultra-host') {
+        const [, customNs, customArg, gateNs] = edit.after.match(/\(0,(\w+)\.cc\)\((\w+)\)\|\|\(0,(\w+)\.ie\)/);
         for (const [custom, gate, expected] of [[true,false,true],[false,false,false],[false,true,true]]) {
-          const context = {tw:{cc:()=>custom},z:{ie:()=>gate},g:'fixture-provider',t:{}};
+          const context = {[customNs]:{cc:()=>custom},[gateNs]:{ie:()=>gate},[customArg]:'fixture-provider',t:{}};
           const result = vm.runInNewContext('({' + edit.after + '})', context);
           assert.equal(result.includeUltraReasoningEffort, expected); checks++;
         }
@@ -55,7 +59,7 @@ async function main() {
       if (edit.kind === 'fast-request') {
         const index = source.indexOf(edit.before);
         const start = source.lastIndexOf('async function(', index);
-        const end = source.indexOf(')}(', index) + 2;
+        const end = december01 ? source.indexOf('}})', index) + 1 : source.indexOf(')}(', index) + 2;
         assert(start >= 0 && end > index && end - start < 800);
         const before = source.slice(start, end);
         const after = before.replace(edit.before, edit.after);
@@ -100,8 +104,8 @@ async function main() {
   const source=fs.readFileSync(path.join(root,shared.file),'utf8');
   const deadline=shared.edits.find(e=>e.kind==='startup-bootstrap-budget');
   const at=source.indexOf(deadline.before);
-  const begin=source.lastIndexOf('async function(e,t){',at);
-  const end=source.indexOf('}(e,k);try{',at)+1;
+  const begin=source.lastIndexOf(splitLayout ? 'async function(e,t,n){' : 'async function(e,t){',at);
+  const end=source.indexOf(december01 ? '}(e,H,()=>' : november23 ? '}(e,G,()=>' : '}(e,k);try{',at)+1;
   assert(begin>=0&&end>at);
   const fn=source.slice(begin,end).replace(deadline.before,deadline.after);
   const failure = fn.match(/new (\w+)\(c\.CodexPostLoginStatsigBootstrapFailureType/)[1];
@@ -126,10 +130,13 @@ async function main() {
     checks++;
   }
   const edits = manifest.files.flatMap(profile=>profile.edits);
-  for (const [kind, expected] of [['fast-request',latest?8:7],['fast-ui',7],['ultra',latest?14:11],['ultra-host',latest?1:0]]) {
+  const expectedCounts = december01
+    ? [['fast-request',5],['fast-ui',8],['ultra',7],['ultra-host',1]]
+    : [['fast-request',november23?10:latest?8:7],['fast-ui',november23?9:7],['ultra',november23?12:latest?14:11],['ultra-host',latest?1:0]];
+  for (const [kind, expected] of expectedCounts) {
     assert.equal(edits.filter(edit=>edit.kind===kind).length,expected); checks++;
   }
   console.log(JSON.stringify({checks,version:manifest.version,files:manifest.files.length,native:manifest.native.length,
-    fastRequests:edits.filter(edit=>edit.kind==='fast-request').length,fastUi:7,ultra:edits.filter(edit=>edit.kind==='ultra').length,ultraHost:latest?1:0}));
+    fastRequests:edits.filter(edit=>edit.kind==='fast-request').length,fastUi:edits.filter(edit=>edit.kind==='fast-ui').length,ultra:edits.filter(edit=>edit.kind==='ultra').length,ultraHost:latest?1:0}));
 }
 main().catch(error=>{console.error(error.stack?.slice(-1500)??error.message);process.exitCode=1;});

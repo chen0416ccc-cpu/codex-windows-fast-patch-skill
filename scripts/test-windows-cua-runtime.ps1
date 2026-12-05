@@ -65,6 +65,20 @@ try {
   Assert-Equal (Repair-WindowsCuaEntryInstructions $modules) 'already-correct' 'vendor fix'
   Assert-Equal ([IO.File]::ReadAllText($doc)) $vendorFix 'vendor fix preserved'
   $cases++
+  $vendorWindowIdDoc = @'
+On Windows, choose the requested window by app and title from the inventory. Pass the selected window's ID as returned.
+
+```javascript
+let app = await cua.getApp({ windowId: selected.id });
+```
+'@
+  foreach ($lineEnding in @("`n", "`r`n")) {
+    $vendorWindowIdDoc = $vendorWindowIdDoc.Replace("`r`n", "`n").Replace("`n", $lineEnding)
+    [IO.File]::WriteAllText($doc, $vendorWindowIdDoc)
+    Assert-Equal (Repair-WindowsCuaEntryInstructions $modules -VerifyOnly) 'already-correct' '26.1111 vendor inventory binding'
+    Assert-Equal ([IO.File]::ReadAllText($doc)) $vendorWindowIdDoc '26.1111 vendor instructions preserved'
+    $cases++
+  }
   [IO.File]::WriteAllText($doc, 'Unknown future instructions')
   Assert-Throws { Repair-WindowsCuaEntryInstructions $modules } '*unrecognized Windows CUA*'
   Assert-Equal ([IO.File]::ReadAllText($doc)) 'Unknown future instructions' 'unknown docs preserved'

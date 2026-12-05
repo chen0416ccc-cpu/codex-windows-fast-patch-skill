@@ -2472,6 +2472,54 @@ function Get-CurrentChromeManifestRoots {
   return $roots
 }
 
+function Get-ChromeNativeHostLayout {
+  param([string]$ChromeCacheRoot, [object]$RuntimeInventory)
+
+  if ([string]::IsNullOrWhiteSpace($RuntimeInventory.PackageResourcesRoot)) { return 'legacy-v2' }
+  $packagedRoot = Join-Path $RuntimeInventory.PackageResourcesRoot 'plugins\openai-bundled\plugins\chrome'
+  $installer = Join-Path $packagedRoot 'scripts\installManifest.mjs'
+  if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { return 'legacy-v2' }
+  $hostHashes = @{
+    '26.1123.92249' = 'E56779986FB4284D878E5FA4516B74121D7D6CDB66C03A8E7C856A074217A535'
+    '26.1123.101703' = '8A156C07C5A5DEF4C73A522A6C47603EB106B1787E16C01573C8389A62CB7AB2'
+    '26.1201.41126' = '2C0A183255759A2C72E3776578B2708D995CF799A0B33958B0FAEAADA844933D'
+  }
+  $installerHashes = @{
+    '26.1123.92249' = '12BF0600D5EFD75E168FF8E1FDCB435F57813BAAD46BB8AC22C11207A7384988'
+    '26.1123.101703' = '12BF0600D5EFD75E168FF8E1FDCB435F57813BAAD46BB8AC22C11207A7384988'
+    '26.1201.41126' = 'D0686F4C734B46E52445D95067D4CA2D71FA70155B9DDFC83F78FDCAC7CC06F7'
+  }
+  $version = Get-PluginVersion $packagedRoot
+  if (-not $hostHashes.ContainsKey($version) -or
+      (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ine $installerHashes[$version]) {
+    return 'legacy-v2'
+  }
+  # This shipped installer/lifecycle registers only the native manifest. The
+  # live Desktop broker supplies browser access; no sidecar config or v2 file.
+  $hostRelative = 'extension-host\windows\x64\extension-host.exe'
+  $packagedHost = Join-Path $packagedRoot $hostRelative
+  if (-not (Test-Path -LiteralPath $packagedHost -PathType Leaf) -or
+      (Get-FileHash -LiteralPath $packagedHost -Algorithm SHA256).Hash -ine $hostHashes[$version]) {
+    throw 'Pinned manifest-only Chrome host differs from the supported package.'
+  }
+  $requiredFiles = @('scripts\installManifest.mjs', $hostRelative, 'scripts\browser-client.mjs')
+  # This exact release supplies the service through the CUA runtime.
+  foreach ($root in @($packagedRoot, $ChromeCacheRoot)) {
+    if (Test-Path -LiteralPath (Join-Path $root 'scripts\browser-service.mjs')) {
+      throw 'Unexpected plugin-local browser service in pinned runtime-service Chrome layout.'
+    }
+  }
+  foreach ($relative in $requiredFiles) {
+    if (-not (Test-FilesMatchByContent (Join-Path $ChromeCacheRoot $relative) (Join-Path $packagedRoot $relative))) {
+      throw "Manifest-only Chrome cache differs from its package: $relative"
+    }
+  }
+  if ((Get-PluginVersion $ChromeCacheRoot) -cne $version) {
+    throw 'Manifest-only Chrome cache version differs from its package.'
+  }
+  return 'manifest-only'
+}
+
 function Invoke-ChromeOfficialManifestInstall {
   param(
     [string]$ChromeCacheRoot,
@@ -2501,7 +2549,7 @@ await installer.install({ appServerRuntimePaths });
     if ($LASTEXITCODE -ne 0) {
       throw "official Chrome manifest installer failed: $($output -join [Environment]::NewLine)"
     }
-    Write-Log "official Chrome native-host and app-server config installed: codex=$($RuntimeInventory.CodexCliPath) node=$($RuntimeInventory.NodePath)"
+    Write-Log "official Chrome native-host installer completed: codex=$($RuntimeInventory.CodexCliPath) node=$($RuntimeInventory.NodePath)"
   } finally {
     Remove-Item -LiteralPath $driverPath -Force -ErrorAction SilentlyContinue
   }
@@ -3063,6 +3111,10 @@ function Update-ChromeNativeHostV2State {
     [string]$CodexHomeResolved = (Resolve-OrCreateDirectory $CodexHome)
   )
 
+  if ((Get-ChromeNativeHostLayout $ChromeCacheRoot $RuntimeInventory) -eq 'manifest-only') {
+    Write-Log 'Chrome manifest-only layout: preserving native Desktop broker; no legacy v2 registration required'
+    return
+  }
   $acceptable = @(Get-ChromeNativeHostV2AcceptableResources $ChromeCacheRoot $RuntimeInventory $CodexHomeResolved)
   $expected = $acceptable[0]
   foreach ($statePath in @(Get-ChromeNativeHostV2StatePaths $CodexHomeResolved)) {
@@ -3077,6 +3129,10 @@ function Test-ChromeNativeHostV2State {
     [string]$CodexHomeResolved = (Resolve-ExistingDirectory $CodexHome)
   )
 
+  if ((Get-ChromeNativeHostLayout $ChromeCacheRoot $RuntimeInventory) -eq 'manifest-only') {
+    Write-Log 'Chrome native-host state verification: pinned manifest-only layout; live broker acceptance is separate'
+    return
+  }
   $acceptable = @(Get-ChromeNativeHostV2AcceptableResources $ChromeCacheRoot $RuntimeInventory $CodexHomeResolved)
   $expected = $acceptable[0]
   $verifiedPaths = @()
@@ -3318,6 +3374,10 @@ function Test-ChromeAppServerHostConfig {
   $hostExecutable = [string]$manifest.path
   if (-not (Test-PathMatchesAnyCurrentFile $hostExecutable $currentHostPaths)) {
     throw "Chrome app-server host config is not beside a current stable cache host: $hostExecutable"
+  }
+  if ((Get-ChromeNativeHostLayout $ChromeCacheRoot $ExpectedRuntimePaths) -eq 'manifest-only') {
+    Write-Log 'Chrome host verification ok: pinned native host and browser client match the installed package'
+    return
   }
   $configPath = Join-Path (Split-Path -Parent $hostExecutable) 'extension-host-config.json'
   if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
