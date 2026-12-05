@@ -4,6 +4,31 @@
 
 Commands below refer to the skill directory as `$SkillRoot`. Resolve it with the probe in the `Skill Root` section of `SKILL.md` before running any of them.
 
+## Optional HWND capture overlay
+
+For ordinary overlapping windows, Windows 10 build 19045 supports true WGC window capture without an OS upgrade. The tested Sky 0.7.21 helper instead calls `CreateForMonitor`, caches by HMONITOR, and crops the desktop image to window coordinates. The opt-in `-WindowCapture` overlay changes the cache key to HWND, calls `IGraphicsCaptureItemInterop::CreateForWindow`, and uses a window-local crop origin. Existing input validation, callback/MTA compatibility, encoding, and session cleanup paths remain in place.
+
+This overlay accepts only compatibility-patched SHA-256 `0D89485AE06573C5F65DB35C6E3999C338F2F1B08BEABEA9F9EB429C448E41CD` and produces `BAF8C5542B41B167EA04BA46C864C445F1365BBC096F1C9646748FCFF3E106E3`. The vendor input for that compatibility profile is `804E124859CA964DE65DCE5DBAACCC984CBE04EEB4A211CF142E3083A5886692`. Apply the ordinary compatibility patch first if starting from that vendor file. Unknown hashes are rejected.
+
+```powershell
+$patcher = "$SkillRoot\scripts\patch-computer-use-helper-win10.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File $patcher -WindowCapture
+powershell -NoProfile -ExecutionPolicy Bypass -File $patcher -WindowCapture -Install
+# Remove only the window overlay, preserving the Win10 compatibility baseline:
+powershell -NoProfile -ExecutionPolicy Bypass -File $patcher -WindowCapture -Rollback
+```
+
+Ordinary status and `-Install` recognize and preserve an installed window overlay. Installation creates a hash-verified baseline backup. The lifecycle regression is `scripts/test-win10-window-capture-patch.ps1 -HelperPath <compatibility-patched-fixture>`; runtime content validation is separate.
+
+| File offset | Change |
+| --- | --- |
+| `0x3CD4F` | Store HWND in the capture cache key / interop argument slot. |
+| `0x3CDEC` | Set window-local crop x/y to zero. |
+| `0x3D21E` | Select interop vtable slot `+0x18` (window), replacing `+0x20` (monitor). |
+| `0x1387EF` | Update the error label without changing its length. |
+
+The four guarded regions change 18 bytes; file size, PE headers, and the prior MTA/unwind patch are unchanged. Live CUA tests on Desktop 26.1111.9664.1 / Windows 10 19045.7417 verified a blue target under a red occluder, changing frames while covered, independent content from two windows, static frames, maximize/restore, movement, coordinate input, close/recreate, and a fresh helper's first occluded capture. A 1203.8-second observation collected 241 samples from the same main helper; private memory settled near 53.8 MiB and handles at 773-782 in the final two minutes. This does not establish indefinite cache stability. Minimized windows are explicitly rejected and must be restored. Mixed DPI, multiple displays, protected content, and Desktop restart are separate acceptance cases; the profile's end-to-end Desktop validation field remains unset.
+
 ## When to use this profile
 
 Use this profile only when all of the following are true:
@@ -169,7 +194,7 @@ Desktop `26.721.4979.0` introduced `@oai/sky 0.5.2` with original helper SHA-256
 | Window enumeration | Explorer and Task Manager were returned by `list_windows`; the test-created Task Manager window was closed afterward. |
 | Session cleanup | Both the main helper and cursor-manager child exited when the Computer Use validation session ended; no helper process remained. |
 
-The helper captures a monitor-backed window region on this Windows 10 route. Activate the target before deterministic content validation; if another foreground window overlaps it, the returned region can contain that occluder even though transport itself remains healthy.
+The compatibility-only profiles capture a monitor-backed window region. Activate their target before deterministic content validation; overlapping windows can appear in that region. The separately guarded HWND overlay above addresses this behavior for its exact Sky 0.7.21 helper.
 
 ### `@oai/sky 0.6.6` / Desktop 26.803 validation
 
@@ -520,3 +545,15 @@ The callback moved to RVA `0x42544`, with busy/once branches at file offsets `0x
 Run `test-computer-use-helper-win10-patch.ps1 -SkyVersion 0.7.21-A1EB13F3 -HelperPath <exact-original-helper>` and `test-computer-use-helper-win10-unwind.py <exact-patched-helper>`. Isolated install, repeat install, rollback, repeat rollback, backup preservation and unknown-input refusal passed in Windows PowerShell 5.1 and PowerShell 7 with `Import-Module Appx -UseWindowsPowerShell`. The candidate passed 47 native unwind instruction boundaries and ten live caller frames.
 
 Desktop `26.1111.2228.1` on Windows 10 `19045` returned a visually inspected foreground Clash Verge capture in 209 ms after installing the local helper and resetting Node REPL. Later independent calls opened the subscription page with indexed input and restored the proxy page with screenshot coordinates; ten repeated captures took 48-56 ms. Keep the target foreground: an occluded sample contained the covering window and is excluded from acceptance. Full Desktop restart, a second session reset, sustained animation and resource-soak acceptance remain unverified; both validation-version fields stay null.
+
+### `@oai/sky 0.8.0` / Desktop 26.1123.12889
+
+The opt-in HWND overlay accepts complete original SHA-256 `D8CC8D34C32FD9D84014ECE633A2F181F3118FD9B687CA9CA5791BA24085A27F` and produces `9192AA5FE33ED1A7CFAE98DD2E27746E413217D7B91116022A30A727C5B6211C`. The nine raw PE sections match the preceding 0.7.26 helper. The four guarded regions change 17 bytes for the HWND cache key, window-local crop origin, CreateForWindow call and error label. Callback and unwind code remain unchanged.
+
+Run `test-win10-window-capture-patch.ps1 -HelperPath <exact-original-helper>`. Candidate hashing, WhatIf, isolated installation, repeated ordinary repair, rollback and unknown-input rejection pass under Windows PowerShell 5.1 and PowerShell 7. Package/runtime hashes and real window enumeration were checked after Desktop restart. New-version screenshot/input, occlusion and resource-soak acceptance were not repeated; `ValidatedDesktopVersion` remains null. The 0.7.21 interactive evidence does not establish those results for 0.8.0.
+
+Desktop `26.1123.13983.0` ships another re-signed Sky 0.8.0 helper: `978003CC9EAB90CF23D90E646152406CBF681B09CC78E16164F9E97D5D1FB00A` -> `A6DE607E79BFCEA329FEDAC1E010B0B41646D969DE6187935E76C47878F05696`. All nine raw PE sections match the D8CC8D34 variant; the same four guarded regions change 17 bytes and preserve callback/unwind code. Lifecycle tests pass under PS5.1 and PS7. Native screenshot/input acceptance remains separate, with `ValidatedDesktopVersion` unset.
+
+### `@oai/sky 0.8.1` / Desktop 26.1201.5006
+
+The opt-in HWND overlay accepts complete original SHA-256 `430D2BDE630C996ED897166377A0C39C10EDF8A8FA0587FEE1A674B28AA3CB6F` and produces `2A3FDED00D316901F69AB71C10A2D3655596328DDC0A60CC57E7D1CA3919099F`. Shipped Windows 10 `ApiInformation` / `SetIsBorderRequired` guarding and `CoIncrementMTAUsage` callback handling remain intact, so only the four guarded HWND capture regions (`0x3ECA6`, `0x3ECDC`, `0x3F15F`, `0x140000`, 17 bytes across 70 guarded bytes) are patched while preserving callback and unwind metadata. Lifecycle tests pass under Windows PowerShell 5.1. Native screenshot/input, occlusion, and soak acceptance remain separate, with `ValidatedDesktopVersion` unset.
