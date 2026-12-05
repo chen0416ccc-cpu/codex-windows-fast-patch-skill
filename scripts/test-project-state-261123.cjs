@@ -9,9 +9,11 @@ const assert = require('node:assert/strict');
 const {selectProfiles, relativePath, transform, patchFiles} = require('./patch-project-archive-state.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the original extracted Desktop 26.1123.12889 ASAR');
+assert(root, 'Pass the original extracted Desktop 26.1123.12889 or 26.1201.5006 ASAR');
 const profiles = selectProfiles(rel => fs.existsSync(path.join(root, rel)));
-assert.equal(profiles[0].file, 'early-bootstrap-404-b151dd911ce8411b.js');
+const december01 = profiles[0].file === 'early-bootstrap-404-fd300e48c0169945.js';
+assert(december01 || profiles[0].file === 'early-bootstrap-404-b151dd911ce8411b.js');
+const version = december01 ? '26.1201.5006.0' : '26.1123.12889.0';
 const sources = profiles.map(profile => fs.readFileSync(path.join(root, relativePath(profile)), 'utf8'));
 const patched = sources.map((source, index) => transform(source, profiles[index]).source);
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-project-261123-'));
@@ -26,7 +28,7 @@ function storeClass(source) {
   const load=id=>{
     if(id===78335)return crypto;
     if(id===95642)return databaseFields;
-    assert.equal(id,79578);
+    assert(id===79578||id===75087);
     return {Q2Y:keys,aiU:{global:'global-atom'},aU6:'ephemeral:',i0d:'draft:'};
   };
   load.d=(target, definitions, exports)=>{
@@ -34,17 +36,23 @@ function storeClass(source) {
     Object.assign(target,exports);
   };
   bundle.exports.modules[60656]({},owner,load);
-  const start=source.indexOf('class eI{'),end=source.indexOf('},98949(',start);
+  const start=source.indexOf(december01?'class eP{':'class eI{'),end=source.indexOf('},98949(',start);
   assert(start>0&&end>start);
   const writes=[];
   const io={...fs,writeFileSync(...args){writes.push(args[2]);return fs.writeFileSync(...args);}};
   const asyncIo={...fs.promises,async writeFile(...args){writes.push(args[2]);return fs.promises.writeFile(...args);}};
   const logger={warning(){}};
-  const context={n:crypto,i:io,a:asyncIo,o:path,s:timers,process,queueMicrotask,DOMException,Error,
-    f:{vB:()=>()=>logger},eg:()=>logger,T:'legacy-account-state',w:owner,ev:{},em:[100,200,400],
-    d:{Q2Y:keys,sg1:cb=>Object.assign(cb,{cancel(){}}),yDt:()=>null},m:{Q:[]},
-    N:{o:'archives'},P:{F:'.codex-global-state.json',g1:'desktop-state.sqlite',S8:()=>false},R:()=>false};
-  vm.runInNewContext(source.slice(start,end)+';globalThis.Store=eI;',context);
+  const context=december01
+    ?{n:crypto,i:io,a:asyncIo,o:path,s:timers,process,queueMicrotask,DOMException,Error,
+      g:{vB:()=>()=>logger},eS:()=>logger,u:()=>cb=>Object.assign(cb,{cancel(){}}),p:()=>(x,y)=>x===y,
+      v:owner,eO:{},eE:[100,200,400],ea:'legacy-a',eg:'legacy-g',
+      h:{Q2Y:keys,yDt:()=>null},A:{Q:[]},D:{o:'archives'},
+      x:{F:'.codex-global-state.json',g1:'desktop-state.sqlite',S8:()=>false,ze:'electron-owner-value:'},O:()=>false}
+    :{n:crypto,i:io,a:asyncIo,o:path,s:timers,process,queueMicrotask,DOMException,Error,
+      f:{vB:()=>()=>logger},eg:()=>logger,T:'legacy-account-state',w:owner,ev:{},em:[100,200,400],
+      d:{Q2Y:keys,sg1:cb=>Object.assign(cb,{cancel(){}}),yDt:()=>null},m:{Q:[]},
+      N:{o:'archives'},P:{F:'.codex-global-state.json',g1:'desktop-state.sqlite',S8:()=>false},R:()=>false};
+  vm.runInNewContext(source.slice(start,end)+(december01?';globalThis.Store=eP;':';globalThis.Store=eI;'),context);
   return {Store:context.Store,owner,writes};
 }
 
@@ -135,15 +143,15 @@ async function accountCases(source, name) {
 }
 
 async function membershipCases(source, broken) {
-  const context = {O:{setThreadAssignmentsEnabled:value=>context.enabled=value},rw:()=>({localProjectTaskMembership:false}),process:{platform:'win32'}};
-  context.E=context.O;context.rp=context.rw;
-  const anchor = source.match(/(?:O|E)\.setThreadAssignmentsEnabled\((?:rw|rp)\(\)\.localProjectTaskMembership[^)]*\)/)[0];
+  const context = {O:{setThreadAssignmentsEnabled:value=>context.enabled=value},rw:()=>({localProjectTaskMembership:false}),tz:{Ms:()=>({localProjectTaskMembership:false})},process:{platform:'win32'}};
+  context.E=context.O;context.R=context.O;context.rp=context.rw;
+  const anchor = source.match(/(?:O|E|R)\.setThreadAssignmentsEnabled\((?:\(0,tz\.Ms\)|rw|rp)\(\)\.localProjectTaskMembership[^)]*\)/)[0];
   vm.runInNewContext(anchor,context);
   assert.equal(context.enabled,!broken); checks++;
   const end=source.indexOf('async syncAssignment('), start=source.lastIndexOf('async write(',end);
   const writer=source.slice(start,end);
   const serialize=writer.match(/^async write\([^)]*\)\{await (\w+)\(/)[1];
-  const method=vm.runInNewContext('({'+writer+'}).write',{[serialize]:async(_,id,fn)=>fn(),ty:{Q2Y:keys,RWz:()=>false},tm:{Q2Y:keys,RWz:()=>false}});
+  const method=vm.runInNewContext('({'+writer+'}).write',{[serialize]:async(_,id,fn)=>fn(),ty:{Q2Y:keys,RWz:()=>false},tm:{Q2Y:keys,RWz:()=>false},tg:{Q2Y:keys,RWz:()=>false}});
   const sent=[];let writes=0;
   const receiver={pendingWrites:new Map(),globalState:{get:()=>({})},localProjectId:value=>value?.projectId??null,
     isEnabled:()=>context.enabled,activeServerProjectId:()=> 'backend',connection:{sendAppServerRequest:async(...args)=>sent.push(args)}};
@@ -179,6 +187,6 @@ async function main() {
   fs.writeFileSync(path.join(fixture,relativePath(profiles[2])),sources[2]+'drift');
   const rejectedBackup=path.join(temp,'rejected-backup');
   assert.throws(()=>patchFiles(fixture,rejectedBackup),/Unsupported/); assert(!fs.existsSync(rejectedBackup)); checks+=2;
-  console.log(JSON.stringify({checks,version:'26.1123.12889.0',originalDefectsReproduced:true,shippedAccountIsolation:true,flushedWrites:true,failClosed:true}));
+  console.log(JSON.stringify({checks,version,originalDefectsReproduced:true,shippedAccountIsolation:true,flushedWrites:true,failClosed:true}));
 }
 main().finally(()=>fs.rmSync(temp,{recursive:true,force:true})).catch(error=>{console.error(error.stack);process.exitCode=1;});
