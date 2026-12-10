@@ -12,9 +12,15 @@ function Write-Fixture([string]$RelativePath, [string]$Text) {
 }
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'codex-after-update.ps1') -Destination $root
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'lib\post-update-readiness.ps1') -Destination (Join-Path $root 'lib')
+Copy-Item -LiteralPath (Join-Path $sourceRoot 'lib\registered-desktop-runtime.ps1') -Destination (Join-Path $root 'lib')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'lib\repair-storage.ps1') -Destination (Join-Path $root 'lib')
-Write-Fixture 'probe-repair-models.cjs' 'process.stdout.write(JSON.stringify({defaultModel:"fixture-new",customModels:["fixture-new","future-model"],models:[{model:"fixture-new",reasoningEfforts:["ultra"],serviceTiers:["priority"]}]}));'
-Write-Fixture 'OpenAI\Codex\bin\fixture\codex.exe' 'unused executable marker'
+Write-Fixture 'probe-repair-models.cjs' @'
+const expected = require('node:path').join(__dirname, 'package', 'app', 'resources', 'codex.exe');
+if (process.argv[2] !== expected) throw new Error('Model probe did not select the registered package CLI');
+process.stdout.write(JSON.stringify({defaultModel:"fixture-new",customModels:["fixture-new","future-model"],models:[{model:"fixture-new",reasoningEfforts:["ultra"],serviceTiers:["priority"]}]}));
+'@
+Write-Fixture 'package\app\resources\codex.exe' 'registered executable marker'
+Write-Fixture 'OpenAI\Codex\bin\fixture\codex.exe' 'stale extracted executable marker'
 Write-Fixture 'get-model-experience-repair-status.ps1' @'
 param($StatePath,[switch]$Json)
 Get-Content -LiteralPath $StatePath -Raw
@@ -69,7 +75,7 @@ New-Item -ItemType Directory -Path $logRoot -Force | Out-Null
 $script:fixturePackageName = 'OpenAI.Codex_1.2.3.0_x64__fixture'
 function Get-AppxPackage {
   param([string]$Name)
-  [pscustomobject]@{PackageFullName='OpenAI.Codex_1.2.3.0_x64__fixture';Version=[version]'1.2.3.0';Status='Ok';InstallLocation=(Join-Path $root 'package')}
+  [pscustomobject]@{Name='OpenAI.Codex';PackageFullName='OpenAI.Codex_1.2.3.0_x64__fixture';Version=[version]'1.2.3.0';Status='Ok';InstallLocation=(Join-Path $root 'package')}
 }
 function Read-Result {
   param([hashtable]$Options = @{})

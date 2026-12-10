@@ -3478,6 +3478,7 @@ function Add-LocalMarketplace {
 function Patch-ChromePluginWindowsRegistryParsing {
   param([string]$WorkApp)
 
+  if ($OnlyModelExperience) { return 'skipped-targeted-model-experience' }
   if ($OnlyComputerUseSurfaceAndProxyEnv) { return 'skipped-targeted-computer-use-surface-and-proxy-env' }
   if ($OnlyNodeReplProxyEnv) { return 'skipped-targeted-node-repl-proxy-env' }
   if ($OnlyComputerUseSurface) {
@@ -3528,9 +3529,10 @@ function Patch-ChromePluginWindowsRegistryParsing {
 }
 
 function Invoke-FastModeVerification {
-  $codex = Find-CodexCli
-  if (-not $codex) {
-    Fail 'fast verification requires a runnable codex CLI outside the protected WindowsApps package path'
+  param([string]$StagedApp)
+  $codex = Join-Path $StagedApp 'resources\codex.exe'
+  if (-not (Test-Path -LiteralPath $codex -PathType Leaf)) {
+    Fail 'fast verification requires the CLI from the staged Desktop package'
   }
   Write-Log "fast verification CLI: $codex"
 
@@ -3969,7 +3971,7 @@ try {
   }
 
   if ($VerifyFastModeRequest) {
-    Invoke-FastModeVerification
+    Invoke-FastModeVerification $workApp
   }
 
   if ($CleanupWindowsSdkAfterInstall) {

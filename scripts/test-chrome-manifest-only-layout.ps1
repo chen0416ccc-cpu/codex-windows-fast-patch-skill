@@ -54,7 +54,7 @@ $pinnedHost = $script:hostHash
 $script:hostHash = 'unknown'
 Reject { Get-ChromeNativeHostLayout $cache $inventory } '*host differs*'
 $script:hostHash = $pinnedHost
-foreach ($relative in @('scripts\installManifest.mjs', 'extension-host\windows\x64\extension-host.exe', 'scripts\browser-client.mjs')) {
+foreach ($relative in @('scripts\installManifest.mjs', 'extension-host\windows\x64\extension-host.exe', 'scripts\browser-client.mjs', 'scripts\extension-ids.json')) {
   $script:mismatch = Join-Path $cache $relative
   Reject { Get-ChromeNativeHostLayout $cache $inventory } '*cache differs*'
 }

@@ -12,6 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\windows-cua-runtime.ps1')
+. (Join-Path $PSScriptRoot 'lib\registered-desktop-runtime.ps1')
 . (Join-Path $PSScriptRoot 'lib\toml-config.ps1')
 $LogPrefix = '[codex-computer-use-local]'
 $script:ConfigBackupBeforeOverwrite = @{}
@@ -1335,9 +1336,9 @@ function Sync-InstalledBundledPluginVersions {
 }
 
 function Test-InstalledBundledPluginVersions {
-  param([string]$InstalledMarketplaceRoot)
+  param([string]$InstalledMarketplaceRoot, [string]$CliPath)
 
-  $plugins = Get-BundledMarketplacePluginListWithCodexCli
+  $plugins = Get-BundledMarketplacePluginListWithCodexCli -CliPath $CliPath
   $packagedNames = @(Get-BundledMarketplacePluginNames $InstalledMarketplaceRoot)
   foreach ($entry in @($plugins.installed)) {
     $name = [string]$entry.name
@@ -1903,9 +1904,9 @@ function Assert-BundledMarketplacePluginInstalledWithCodexCli {
 }
 
 function Get-BundledMarketplacePluginListWithCodexCli {
-  param([switch]$IncludeAvailable)
+  param([switch]$IncludeAvailable, [string]$CliPath)
 
-  $codexPath = Get-UsableCodexCliPath 'inspect bundled plugin availability'
+  $codexPath = if ($CliPath) { $CliPath } else { Get-UsableCodexCliPath 'inspect bundled plugin availability' }
   $args = @('plugin', 'list', '--marketplace', 'openai-bundled', '--json')
   if ($IncludeAvailable) {
     $args = @('plugin', 'list', '--marketplace', 'openai-bundled', '--available', '--json')
@@ -1937,7 +1938,8 @@ function Test-BundledMarketplacePluginInstalledWithCodexCli {
 function Test-AllBundledMarketplacePluginsAvailableWithCodexCli {
   param(
     [string]$MarketplaceRoot,
-    [string]$InstalledMarketplaceRoot
+    [string]$InstalledMarketplaceRoot,
+    [string]$CliPath
   )
 
   if ([string]::IsNullOrWhiteSpace($InstalledMarketplaceRoot)) {
@@ -1974,7 +1976,7 @@ function Test-AllBundledMarketplacePluginsAvailableWithCodexCli {
     Write-Log "bundled plugins withheld from the marketplace mirror (INTERNAL_ONLY): $($withheldNames -join ',')"
   }
 
-  $pluginList = Get-BundledMarketplacePluginListWithCodexCli -IncludeAvailable
+  $pluginList = Get-BundledMarketplacePluginListWithCodexCli -IncludeAvailable -CliPath $CliPath
   $entries = @($pluginList.installed) + @($pluginList.available)
   foreach ($pluginName in $publishableNames) {
     $selector = "$pluginName@openai-bundled"
@@ -2121,14 +2123,10 @@ function Get-CurrentCodexAppServerRuntimeInventory {
     [string]$CodexHomeRoot = $CodexHome
   )
 
+  $package = $null
   if ([string]::IsNullOrWhiteSpace($PackageResourcesRoot)) {
-    $package = Get-AppxPackage -Name OpenAI.Codex -ErrorAction SilentlyContinue |
-      Sort-Object Version -Descending |
-      Select-Object -First 1
-    if (-not $package) {
-      throw 'OpenAI.Codex package is not installed; cannot discover app-server runtime paths'
-    }
-    $PackageResourcesRoot = Join-Path $package.InstallLocation 'app\resources'
+    $package = Get-RegisteredCodexDesktopPackage
+    $PackageResourcesRoot = (Get-RegisteredDesktopRuntimePaths $package).Resources
   }
 
   $packageCodex = Join-Path $PackageResourcesRoot 'codex.exe'
@@ -2141,13 +2139,28 @@ function Get-CurrentCodexAppServerRuntimeInventory {
     }
   }
 
+  $live = if ($package) { Get-RegisteredDesktopRuntimeEvidence $package } else { [pscustomobject]@{ Backends=@(); NodeRepls=@() } }
+  if ($live -and ($packageCodex -in $live.Backends -or $packageNodeRepl -in $live.NodeRepls)) {
+    if ($live.Backends.Count -ne 1 -or $live.Backends[0] -ine $packageCodex -or
+        @($live.NodeRepls | Where-Object { $_ -ine $packageNodeRepl }).Count -gt 0) {
+      throw 'Mixed or ambiguous packaged/extracted Desktop runtime; no local runtime repair was attempted.'
+    }
+    # The materialized CUA entry is checked separately, including when its REPL is still idle.
+    return [pscustomobject]@{
+      Layout = 'package-backed'; Package = $package; PackageResourcesRoot = $PackageResourcesRoot
+      CodexCliPath = $packageCodex; NodePath = $packageNode; NodeReplPath = $packageNodeRepl; CuaBinRoot = $packageCuaBin
+      ReferenceCodexCliPath = $packageCodex; ReferenceNodePath = $packageNode; ReferenceNodeReplPath = $packageNodeRepl
+      AllowedCodexCliPaths = @($packageCodex); AllowedCuaBinRoots = @($packageCuaBin); LocalCodexRoot = $LocalCodexRoot
+    }
+  }
+
   $codexCandidates = @()
   $localBinRoot = Join-Path $LocalCodexRoot 'bin'
   if (Test-Path -LiteralPath $localBinRoot -PathType Container) {
     foreach ($directory in @(Get-ChildItem -LiteralPath $localBinRoot -Directory -ErrorAction SilentlyContinue)) {
       $candidate = Join-Path $directory.FullName 'codex.exe'
       if ($candidate -notmatch '(?i)[\\/]\.plugin-appserver[\\/]' -and (Test-FilesMatchByContent $candidate $packageCodex)) {
-        $codexCandidates += [pscustomobject]@{ Path = $candidate; Priority = 0; LastWriteTime = (Get-Item $candidate).LastWriteTime }
+        $codexCandidates += [pscustomobject]@{ Path = $candidate; Priority = [int]($candidate -notin $live.Backends); LastWriteTime = (Get-Item $candidate).LastWriteTime }
       }
     }
   }
@@ -2168,7 +2181,7 @@ function Get-CurrentCodexAppServerRuntimeInventory {
       $node = Join-Path $binRoot 'node.exe'
       $nodeRepl = Join-Path $binRoot 'node_repl.exe'
       if ((Test-FilesMatchByContent $node $packageNode) -and (Test-FilesMatchByContent $nodeRepl $packageNodeRepl)) {
-        $cuaCandidates += [pscustomobject]@{ NodePath = $node; NodeReplPath = $nodeRepl; BinRoot = $binRoot; Priority = 0; LastWriteTime = (Get-Item $node).LastWriteTime }
+        $cuaCandidates += [pscustomobject]@{ NodePath = $node; NodeReplPath = $nodeRepl; BinRoot = $binRoot; Priority = [int]($nodeRepl -notin $live.NodeRepls); LastWriteTime = (Get-Item $node).LastWriteTime }
       }
     }
   }
@@ -2186,6 +2199,7 @@ function Get-CurrentCodexAppServerRuntimeInventory {
     throw "current user-local CUA Node runtime is not executable: $($selectedCua.NodePath)"
   }
   return [pscustomobject]@{
+    Layout = 'extracted'
     CodexCliPath = $selectedCodex.Path
     NodePath = $selectedCua.NodePath
     NodeReplPath = $selectedCua.NodeReplPath
@@ -2262,6 +2276,15 @@ function Repair-CodexExecutorRuntime {
   $localRoot = $RuntimeInventory.LocalCodexRoot
   if (-not $localRoot) { $localRoot = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex' }
   $currentCli = [IO.Path]::GetFullPath($RuntimeInventory.CodexCliPath)
+  if ($RuntimeInventory.Layout -eq 'package-backed') {
+    $configPin = Get-CodexNodeReplCliPin (Join-Path $CodexHomeRoot 'config.toml')
+    $userPin = if (-not $SkipEnvironment) { [Environment]::GetEnvironmentVariable('CODEX_CLI_PATH', 'User') }
+    if (@(@($configPin, $userPin) | Where-Object { $_ -and $_ -ine $currentCli }).Count) {
+      throw 'A persisted CLI pin differs from the active package-backed backend; no pin or runtime was changed.'
+    }
+    Write-Log 'package-backed executor verified; WindowsApps files and CLI pins left unchanged'
+    return [pscustomobject]@{ State = 'verified'; CliPath = $currentCli; RestartRequired = $false; BackupPath = $null }
+  }
   if (-not (Test-ManagedCodexCliPin $currentCli $localRoot) -or
       -not (Test-FilesMatchByContent $currentCli $RuntimeInventory.ReferenceCodexCliPath)) {
     throw 'Executor repair requires an ordinary user-local CLI matching the installed package.'
@@ -2502,7 +2525,7 @@ function Get-ChromeNativeHostLayout {
       (Get-FileHash -LiteralPath $packagedHost -Algorithm SHA256).Hash -ine $hostHashes[$version]) {
     throw 'Pinned manifest-only Chrome host differs from the supported package.'
   }
-  $requiredFiles = @('scripts\installManifest.mjs', $hostRelative, 'scripts\browser-client.mjs')
+  $requiredFiles = @('scripts\installManifest.mjs', $hostRelative, 'scripts\browser-client.mjs', 'scripts\extension-ids.json')
   # This exact release supplies the service through the CUA runtime.
   foreach ($root in @($packagedRoot, $ChromeCacheRoot)) {
     if (Test-Path -LiteralPath (Join-Path $root 'scripts\browser-service.mjs')) {
@@ -3202,8 +3225,76 @@ function Get-ChromeNativeMessagingRegistryManifestPath {
   return [string]$key.GetValue('', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 }
 
+function Get-AppExecutionAliasData {
+  param([string]$Path)
+  if (-not ('CodexAppExecutionAlias' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public static class CodexAppExecutionAlias {
+  [DllImport("kernel32.dll", EntryPoint="CreateFileW", CharSet=CharSet.Unicode, SetLastError=true)]
+  static extern SafeFileHandle Open(string path, uint access, uint share, IntPtr security,
+    uint disposition, uint flags, IntPtr template);
+
+  [DllImport("kernel32.dll", SetLastError=true)]
+  static extern bool DeviceIoControl(SafeFileHandle file, uint code, IntPtr input, uint inputLength,
+    byte[] output, uint outputLength, out uint returned, IntPtr overlapped);
+
+  public static string[] Read(string path) {
+    using (var file = Open(path, 0, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+      if (file.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+      byte[] buffer = new byte[16384];
+      uint returned;
+      if (!DeviceIoControl(file, 0x900A8, IntPtr.Zero, 0, buffer, (uint)buffer.Length, out returned, IntPtr.Zero))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      int size = BitConverter.ToUInt16(buffer, 4);
+      if (returned != 8 + size || size < 12 || (size & 1) != 0 ||
+          BitConverter.ToUInt32(buffer, 0) != 0x8000001B || BitConverter.ToUInt32(buffer, 8) != 3)
+        throw new InvalidOperationException("Not a supported Windows App Execution Alias.");
+      string[] fields = new System.Text.UnicodeEncoding(false, false, true)
+        .GetString(buffer, 12, size - 4).Split('\0');
+      if (fields.Length != 5 || fields[4].Length != 0)
+        throw new InvalidOperationException("Malformed App Execution Alias descriptor.");
+      return fields;
+    }
+  }
+}
+'@
+  }
+  return ,([CodexAppExecutionAlias]::Read($Path))
+}
+
+function Test-PackageChromeHostAlias {
+  param([string]$HostPath, [object]$RuntimeInventory)
+  $package = $RuntimeInventory.Package
+  $family = [string]$package.PackageFamilyName
+  $alias = 'codex-chrome-native-host.exe'
+  $aliasRoot = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps'
+  if (-not $family -or $HostPath -ine (Join-Path (Join-Path $aliasRoot $family) $alias)) {
+    throw 'Chrome manifest does not use the current package family App Execution Alias.'
+  }
+  $manifest = Get-AppxPackageManifest -Package $package -ErrorAction Stop
+  $extensions = @($manifest.SelectNodes("//*[local-name()='Extension' and @Category='windows.appExecutionAlias'][.//*[local-name()='ExecutionAlias' and @Alias='$alias']]"))
+  $relativeHost = 'app\resources\plugins\openai-bundled\plugins\chrome\extension-host\windows\x64\extension-host.exe'
+  if ($extensions.Count -ne 1 -or $extensions[0].Executable -ine $relativeHost -or
+      $extensions[0].EntryPoint -cne 'Windows.FullTrustApplication') {
+    throw 'Registered package does not declare the expected Chrome host executable and alias.'
+  }
+  $application = $extensions[0].SelectSingleNode("ancestor::*[local-name()='Application'][1]")
+  if (-not $application -or -not $application.Id) { throw 'Chrome App Execution Alias has no application identity.' }
+  $data = Get-AppExecutionAliasData $HostPath
+  $expectedHostPath = Join-Path $package.InstallLocation $relativeHost
+  if ($data[0] -ine $family -or $data[1] -ine "$family!$($application.Id)" -or
+      $data[2] -ine $expectedHostPath -or -not (Test-Path -LiteralPath $expectedHostPath -PathType Leaf)) {
+    throw 'Chrome App Execution Alias does not resolve to the host in the current registered package.'
+  }
+}
+
 function Test-ChromeNativeMessagingManifest {
-  param([string]$ChromeCacheRoot)
+  param([string]$ChromeCacheRoot, [object]$RuntimeInventory)
 
   $settings = Get-ChromeNativeMessagingSettings $ChromeCacheRoot
   if (-not (Test-Path -LiteralPath $settings.HostExecutable -PathType Leaf)) {
@@ -3221,11 +3312,18 @@ function Test-ChromeNativeMessagingManifest {
   if ([string]$manifest.name -cne $settings.HostName -or [string]$manifest.type -cne 'stdio') {
     throw "Chrome native messaging manifest identity or type is stale: $($settings.ManifestPath)"
   }
-  $currentHostPaths = @(Get-CurrentChromeManifestRoots $ChromeCacheRoot | ForEach-Object {
-    Join-Path $_ 'extension-host\windows\x64\extension-host.exe'
-  })
-  if (-not (Test-PathMatchesAnyCurrentFile ([string]$manifest.path) $currentHostPaths)) {
-    throw "Chrome native messaging manifest does not point at the current stable cache host: $($settings.ManifestPath)"
+  if ($RuntimeInventory.Layout -eq 'package-backed') {
+    if ((Get-ChromeNativeHostLayout $ChromeCacheRoot $RuntimeInventory) -cne 'manifest-only') {
+      throw 'The package-backed Chrome host does not match a supported manifest-only profile.'
+    }
+    Test-PackageChromeHostAlias ([string]$manifest.path) $RuntimeInventory
+  } else {
+    $currentHostPaths = @(Get-CurrentChromeManifestRoots $ChromeCacheRoot | ForEach-Object {
+      Join-Path $_ 'extension-host\windows\x64\extension-host.exe'
+    })
+    if (-not (Test-PathMatchesAnyCurrentFile ([string]$manifest.path) $currentHostPaths)) {
+      throw "Chrome native messaging manifest does not point at the current stable cache host: $($settings.ManifestPath)"
+    }
   }
   if (-not (Test-OrdinalStringArrayEqual -Actual @($manifest.allowed_origins) -Expected @($settings.AllowedOrigins))) {
     throw "Chrome native messaging manifest allowed_origins do not match $($settings.ExtensionIdsPath): $($settings.ManifestPath)"
@@ -3357,6 +3455,11 @@ function Test-ChromeAppServerHostConfig {
 
   if (-not $ExpectedRuntimePaths) {
     $ExpectedRuntimePaths = Get-CurrentCodexAppServerRuntimeInventory
+  }
+  if ($ExpectedRuntimePaths.Layout -eq 'package-backed') {
+    Test-ChromeNativeMessagingManifest $ChromeCacheRoot $ExpectedRuntimePaths
+    Write-Log 'Chrome App Execution Alias verified; package-backed broker does not use a legacy sidecar'
+    return
   }
   $settings = Get-ChromeNativeMessagingSettings $ChromeCacheRoot
   if (-not (Test-Path -LiteralPath $settings.ManifestPath -PathType Leaf)) {
@@ -4066,11 +4169,14 @@ console.log(JSON.stringify({ ok: true, exports: Object.keys(mod).sort() }));
 function Test-ComputerUseRuntimeImport {
   param(
     [string]$SkyRoot,
-    [string]$CodexCliPath
+    [string]$CodexCliPath,
+    [string]$NodePath
   )
 
-  $node = Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-  if (-not $node) {
+  if (-not $NodePath) {
+    $NodePath = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+  }
+  if (-not $NodePath) {
     throw 'node.exe not found; cannot verify the independent Computer Use runtime import'
   }
 
@@ -4120,7 +4226,7 @@ console.log(JSON.stringify({
     if (-not [string]::IsNullOrWhiteSpace($CodexCliPath)) {
       [Environment]::SetEnvironmentVariable('CODEX_CLI_PATH', $CodexCliPath, 'Process')
     }
-    $output = & $node.Source $temp $entryUri
+    $output = & $NodePath $temp $entryUri
     if ($LASTEXITCODE -ne 0) {
       throw "independent Computer Use runtime import verification failed for $entryPath"
     }
@@ -4540,6 +4646,10 @@ function Get-CuaNodeEntryPath {
 
 function Invoke-CuaRuntimeProxyRepair {
   param([object]$RuntimeInventory, [string]$CodexHomeRoot, [switch]$VerifyOnly)
+  if ($RuntimeInventory.Layout -eq 'package-backed') {
+    Write-Log 'CUA runtime proxy overlay not applicable to the protected package-backed runtime; routing was not verified'
+    return
+  }
   $proxy = Get-CuaRuntimeSystemProxy
   $entries = @()
   foreach ($binRoot in @($RuntimeInventory.AllowedCuaBinRoots)) {
@@ -4586,8 +4696,11 @@ function Invoke-CuaRuntimeProxyRepair {
 }
 
 function Install-ComputerUse {
-  $codexHomeResolved = Resolve-OrCreateDirectory $CodexHome
   $runtimeInventory = Get-CurrentCodexAppServerRuntimeInventory
+  if ($runtimeInventory.Layout -eq 'package-backed') {
+    throw 'Desktop switched to a package-backed runtime; rerun read-only verification instead of writing extracted caches.'
+  }
+  $codexHomeResolved = Resolve-OrCreateDirectory $CodexHome
   Repair-CodexExecutorRuntime $runtimeInventory $codexHomeResolved -SkipEnvironment:$SkipUserEnvironment | Out-Host
   $marketplaceRoot = Get-StableBundledMarketplaceRoot $codexHomeResolved
   $pluginSourceRoot = Join-Path $marketplaceRoot 'plugins\computer-use'
@@ -4665,14 +4778,69 @@ function Install-ComputerUse {
   Write-Log "updated latest junction: $latestPath"
 }
 
+function Test-PackageBackedComputerUse {
+  param([string]$CodexHomeResolved, [string]$InstalledMarketplaceRoot, [object]$RuntimeInventory)
+
+  $cli = $RuntimeInventory.CodexCliPath
+  $plugins = Get-BundledMarketplacePluginListWithCodexCli -CliPath $cli
+  $cacheRoots = @{}
+  foreach ($name in @('unified-computer-use', 'computer-use', 'browser', 'chrome')) {
+    $source = Join-Path $InstalledMarketplaceRoot "plugins\$name"
+    $version = Get-PluginVersion $source
+    $enabled = @($plugins.installed | Where-Object {
+      $_.pluginId -ceq "$name@openai-bundled" -and $_.installed -eq $true -and $_.enabled -eq $true -and $_.version -ceq $version
+    })
+    if ($enabled.Count -ne 1) { throw "Current package plugin is not installed and enabled: $name@$version" }
+    $cacheRoots[$name] = Join-Path $CodexHomeResolved "plugins\cache\openai-bundled\$name\$version"
+    $descriptor = '.codex-plugin\plugin.json'
+    if (-not (Test-FilesMatchByContent (Join-Path $cacheRoots[$name] $descriptor) (Join-Path $source $descriptor))) {
+      throw "Active plugin descriptor differs from the registered package: $name@$version"
+    }
+  }
+
+  $serverPath = Join-Path $cacheRoots['unified-computer-use'] '.mcp.json'
+  $server = (Get-Content -LiteralPath $serverPath -Encoding UTF8 -Raw | ConvertFrom-Json).mcpServers.cua_repl
+  $services = [string]$server.env.NODE_REPL_TRUSTED_SERVICES | ConvertFrom-Json
+  $modules = Join-Path $RuntimeInventory.CuaBinRoot 'node_modules'
+  if ($server.enabled -ne $true -or 'js' -notin @($server.enabled_tools) -or 'js' -in @($server.disabled_tools) -or
+      -not (Test-OrdinalStringArrayEqual -Actual @($server.args) -Expected @('--require-browser-access')) -or
+      'computer' -notin @(([string]$server.env.CUA_REPL_ENABLED_SURFACES -split ',') | ForEach-Object { $_.Trim() }) -or
+      $server.command -ine $RuntimeInventory.NodeReplPath -or $server.env.NODE_REPL_NODE_PATH -ine $RuntimeInventory.NodePath -or
+      $server.env.CODEX_CLI_PATH -ine $cli -or $server.env.NODE_REPL_NODE_MODULE_DIRS -ine $modules -or
+      $server.env.CODEX_HOME -ine $CodexHomeResolved -or
+      $services.sky -cne '@oai/sky/service' -or $services.browser -cne '@oai/browser-desktop/service') {
+    throw 'Materialized unified CUA manifest does not match the current package-backed runtime.'
+  }
+  $null = Repair-CodexExecutorRuntime $RuntimeInventory $CodexHomeResolved -VerifyOnly -SkipEnvironment:$SkipUserEnvironment
+
+  $chromeRoot = $cacheRoots['chrome']
+  Test-ChromeAppServerHostConfig $chromeRoot $RuntimeInventory
+  $trust = Get-InstalledChromeBrowserClientTrust $InstalledMarketplaceRoot
+  Assert-ChromeBrowserClientTrustedBytes (Join-Path $chromeRoot 'scripts\browser-client.mjs') $trust
+  Test-DesktopChromeExtensionVisible (Join-Path $InstalledMarketplaceRoot 'plugins\chrome') $RuntimeInventory
+  if ($VerifyAllBundledPluginsAvailable) {
+    # In this layout the reserved Desktop mirror is the source the CLI loads.
+    Test-AllBundledMarketplacePluginsAvailableWithCodexCli (Get-ReservedBundledMarketplaceRoot $CodexHomeResolved) $InstalledMarketplaceRoot -CliPath $cli
+  }
+  # This materialized command invokes node_repl directly, not the legacy
+  # cua-repl.mjs launcher whose Windows documentation needs the overlay.
+  Test-ComputerUseRuntimeImport (Join-Path $modules '@oai\sky') $cli -NodePath $RuntimeInventory.NodePath
+  Write-Log 'package-backed Computer Use verification ok; protected runtime, registration and plugin states left unchanged'
+}
+
 function Test-ComputerUse {
   $codexHomeResolved = Resolve-ExistingDirectory $CodexHome
   $installedMarketplaceRoot = Get-InstalledBundledMarketplaceRoot
+  $runtimeInventory = Get-CurrentCodexAppServerRuntimeInventory
+  if ($runtimeInventory.Layout -eq 'package-backed') {
+    Test-InstalledBundledPluginVersions $installedMarketplaceRoot -CliPath $runtimeInventory.CodexCliPath
+    Test-PackageBackedComputerUse $codexHomeResolved $installedMarketplaceRoot $runtimeInventory
+    return
+  }
   Test-InstalledBundledPluginVersions $installedMarketplaceRoot
   $installedChromeRoot = Join-Path $installedMarketplaceRoot 'plugins\chrome'
   $installedChromeVersion = Get-PluginVersion $installedChromeRoot
   $installedChromeCacheRoot = Join-Path $codexHomeResolved "plugins\cache\openai-bundled\chrome\$installedChromeVersion"
-  $runtimeInventory = Get-CurrentCodexAppServerRuntimeInventory
   $null = Repair-CodexExecutorRuntime $runtimeInventory $codexHomeResolved -VerifyOnly -SkipEnvironment:$SkipUserEnvironment
   Invoke-CuaRuntimeProxyRepair $runtimeInventory $codexHomeResolved -VerifyOnly
   $headerMarketplaceRoot = Get-StableBundledMarketplaceRoot $codexHomeResolved
@@ -4881,6 +5049,14 @@ if ($OnlyRuntimeProxy) {
 }
 
 if ($StrictVerifyOnly) {
+  Test-ComputerUse
+  exit 0
+}
+
+# A package-backed session is managed by Desktop, not by the extracted-runtime
+# repair workflow. A failed verification must not turn into legacy cache writes.
+$selectedRuntime = Get-CurrentCodexAppServerRuntimeInventory
+if ($selectedRuntime.Layout -eq 'package-backed') {
   Test-ComputerUse
   exit 0
 }
