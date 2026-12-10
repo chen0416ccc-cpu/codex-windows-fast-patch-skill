@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory=$true)][string]$SourceAsarRoot,
-  [Parameter(Mandatory=$true)][string]$TemporaryRoot
+  [Parameter(Mandatory=$true)][string]$TemporaryRoot,
+  [string]$SplitResourcesRoot
 )
 $ErrorActionPreference='Stop'
 $script:patcherRoot=$PSScriptRoot
@@ -21,7 +22,11 @@ function Write-Log([string]$Message){$script:reports.Add($Message)}
 function Invoke-NpxAsar([string]$Action,[string]$Source,[string]$Target) {
   if($Action -ne 'extract'){throw 'Dry-run dispatcher attempted repacking'}
   New-Item -ItemType Directory -Path $Target|Out-Null
-  Get-ChildItem -LiteralPath $script:source -Force|Copy-Item -Destination $Target -Recurse
+  if ($SplitResourcesRoot) {
+    Copy-Item -LiteralPath (Join-Path $script:source '.vite') -Destination $Target -Recurse
+  } else {
+    Get-ChildItem -LiteralPath $script:source -Force|Copy-Item -Destination $Target -Recurse
+  }
 }
 $CustomModels=@('fixture-model')
 $DryRun=$true
@@ -41,13 +46,16 @@ try {
     $work=Join-Path $root $mode
     $app=Join-Path $work 'app'
     New-Item -ItemType Directory -Path (Join-Path $app 'resources') -Force|Out-Null
+    if ($SplitResourcesRoot) {
+      Copy-Item -LiteralPath (Join-Path $SplitResourcesRoot 'webview.asar') -Destination (Join-Path $app 'resources\webview.asar')
+    }
     if(Invoke-PatchAppAsar $app $app $work){throw 'DryRun requested package replacement'}
     $entry=$reports|Where-Object{$_ -match '^(Pinned desktop|Model Experience pinned desktop|bundled marketplace copy pinned desktop|Thread automation instructions) patch result:'}
     if(-not $entry){throw "Dispatcher skipped the pinned $mode profile"}
     foreach($line in $entry) {
       $report=$line.Substring($line.IndexOf(':')+1)|ConvertFrom-Json
       if($report.file) {
-        if($report.status -ne 'patched'){throw 'Original heartbeat was not patched'}
+        if($report.status -ne 'patched' -and -not ($report.version -eq '26.1201.5006.0' -and $report.status -eq 'already-open-native')){throw 'Original heartbeat was not patched'}
       } else {
         if(@($report.files|Where-Object status -ne 'patched').Count){throw 'Original desktop files were not patched'}
         if($mode -eq 'models' -and @($report.files.kinds|Where-Object{$_ -eq 'trusted-paths'}).Count){throw 'Model-only mode included trust edits'}

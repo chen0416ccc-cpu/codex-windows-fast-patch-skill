@@ -25,6 +25,7 @@ $script:RepairLogRoot = $storage.LogRoot
 . (Join-Path $PSScriptRoot 'lib\msix-payload.ps1')
 . (Join-Path $PSScriptRoot 'lib\repair-deployment-state.ps1')
 . (Join-Path $PSScriptRoot 'lib\appx-launch.ps1')
+. (Join-Path $PSScriptRoot 'lib\registered-desktop-runtime.ps1')
 $patcher = Join-Path $PSScriptRoot 'patch_codex_fast_mode_windows_msix.ps1'
 $script:TranscriptStarted = $false
 $repairTempParent = $storage.TemporaryRoot
@@ -508,15 +509,6 @@ function Get-CodeSigningCertificate {
   return $certificate
 }
 
-function Get-CodexCli {
-  $binRoot = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
-  $cli = Get-ChildItem -LiteralPath $binRoot -Recurse -Filter codex.exe -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if (-not $cli) { throw "A user-local Codex CLI was not found under $binRoot" }
-  return $cli.FullName
-}
-
 function Invoke-RepairPackagePreparation {
   param(
     [Parameter(Mandatory = $true)][string]$PatcherPath,
@@ -680,15 +672,14 @@ function Test-ComputerUseStrictVerification {
 function Start-AndValidateCodex {
   param(
     [object]$Package,
-    [version]$PatchedVersion,
-    [string]$CliPath
+    [version]$PatchedVersion
   )
   $entry = Get-InstalledAppxApplicationEntry -Package $Package
   $appUserModelId = Start-InstalledAppxPackage -Package $Package
   $process = Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -StableSeconds 4
   Write-Log "Codex process start verified: pid=$($process.Id) version=$($Package.Version) aumid=$appUserModelId"
   if ([version]$Package.Version -eq $PatchedVersion) {
-    $null = Test-ModelListFastTiers -CliPath $CliPath
+    $null = Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $Package)
     Test-ComputerUseStrictVerification
   }
 }
@@ -883,7 +874,6 @@ try {
   # Post-launch strict verification independently checks the selected runtime.
   Initialize-CuaRuntimeProxy
 
-  $cliPath = Get-CodexCli
   $script:RepairDeploymentState.recoveryPackageFullName = ([string]$package.PackageFullName).Replace("_$($package.Version)_", "_${recoveryVersion}_")
   $script:RepairDeploymentState.stage = 'deploying'
   # Fail closed here: the next call can shut down Desktop.
@@ -892,7 +882,7 @@ try {
     param($installed)
     $script:RepairDeploymentState.stage = if ($installed.PackageFullName -ceq $script:RepairDeploymentState.targetPackageFullName) { 'verifying' } else { 'recovering' }
     Save-RepairCheckpoint -AfterDeployment
-    Start-AndValidateCodex -Package $installed -PatchedVersion $patchedInfo.Version -CliPath $cliPath
+    Start-AndValidateCodex -Package $installed -PatchedVersion $patchedInfo.Version
   }
   $outcome = Invoke-RecoverableMsixInstall -MsixPath $patchedMsix -RecoveryMsixPath $recoveryMsix -ValidateInstalledPackage $validateInstalled -PackageName 'OpenAI.Codex'
   if (-not $outcome.Success) {

@@ -9,6 +9,8 @@ const desktop261103 = require('./desktop-261103-profiles.json');
 const desktop2611034239 = require('./desktop-2611034239-profiles.json');
 const desktop2611037773 = require('./desktop-2611037773-profiles.json');
 const desktop2611066628 = require('./desktop-2611066628-profiles.json');
+const desktop26112312889 = require('./desktop-26112312889-profiles.json');
+const desktop2612015006 = require('./desktop-2612015006-profiles.json');
 const { profiles: projectProfiles, relativePath: projectPath } = require('./patch-project-archive-state.cjs');
 const modelExperienceKinds = new Set(['custom-models', 'fast-request', 'fast-ui', 'ultra', 'ultra-host']);
 
@@ -23,11 +25,13 @@ function replaceOnce(source, before, after) {
 // Later 26.1029 builds rename hashed bundles while keeping every anchor; each
 // variant pins the renamed file and its complete original hash.
 function layouts() {
-  return [{ version: manifest.version, files: manifest.files, native: manifest.native },
-    ...(manifest.variants ?? []).map(variant => {
+  return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006].flatMap(layout => [
+    { version: layout.version, files: layout.files, native: layout.native },
+    ...(layout.variants ?? []).map(variant => {
       const swap = profile => variant.files[profile.file] ? { ...profile, ...variant.files[profile.file] } : profile;
-      return { version: variant.version, files: manifest.files.map(swap), native: manifest.native.map(swap) };
-    }), desktop261103, desktop2611034239, desktop2611037773, desktop2611066628];
+      return { version: variant.version, files: layout.files.map(swap), native: layout.native.map(swap) };
+    }),
+  ]);
 }
 
 function resolveManifest(hasFile) {
@@ -45,7 +49,7 @@ function validateModels(models) {
 function selectEdits(profile, scope) {
   assert(['desktop', 'model-experience', 'bundled-marketplace'].includes(scope), 'Unsupported desktop patch scope');
   return scope === 'desktop' ? profile.edits : profile.edits.filter(edit => scope === 'model-experience' ?
-    modelExperienceKinds.has(edit.kind) : edit.kind === 'bundled-deep-research');
+    modelExperienceKinds.has(edit.kind) : edit.kind.startsWith('bundled-'));
 }
 
 function restoreState(source, profile) {

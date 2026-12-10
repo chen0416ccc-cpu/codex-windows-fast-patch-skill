@@ -1,0 +1,61 @@
+[
+  {
+    "kind": "global-state",
+    "file": "early-bootstrap-404-b151dd911ce8411b.js",
+    "sha256": [
+      "22ce0573b867ce897a7cbe7d650d29b2aa8b38c2b721f1828d716a1f190ba454"
+    ],
+    "edits": [
+      [
+        "function ex(e){if(!(0,i.existsSync)(e)&&!(0,i.existsSync)(e+\".bak\"))return new Map;let t=eD(e);if(null!=t)return t;let r=eD(`${e}.bak`);return null!=r?(eg().warning(\"Loaded global state from backup\",{safe:{},sensitive:{}}),r):new Map}",
+        "function ex(e){let t=eD(e);if(null!=t)return t;let r=eD(`${e}.bak`);if(null!=r)return eg().warning(\"Loaded global state from backup\",{safe:{},sensitive:{}}),r;let codexDir=(0,o.dirname)(e),s=`.${(0,o.basename)(e)}.tmp-`,a=`.${(0,o.basename)(e)}.bak.tmp-`,l=[];try{for(let e of(0,i.readdirSync)(codexDir)){if(!e.startsWith(s)&&!e.startsWith(a))continue;let t=(0,o.join)(codexDir,e);try{let e=(0,i.lstatSync)(t);e.isFile()&&l.push({path:t,mtime:e.mtimeMs})}catch{}}}catch{}for(let e of l.sort((e,t)=>t.mtime-e.mtime)){let t=eD(e.path);if(null!=t)return eg().warning(\"Recovered global state from interrupted write\",{safe:{},sensitive:{}}),t}return new Map}"
+      ],
+      [
+        "(0,i.writeFileSync)(r,t,\"utf8\")",
+        "(0,i.writeFileSync)(r,t,{encoding:\"utf8\",flush:!0})"
+      ],
+      [
+        "(0,a.writeFile)(r,t,\"utf8\")",
+        "(0,a.writeFile)(r,t,{encoding:\"utf8\",flush:!0})"
+      ]
+    ],
+    "compatibleEdits": [
+      [
+        "- Do not create an automation to track a specific job or task through a milestone, failure, or completion. If the user asks you to watch a run or task to completion, keep checking in the current task and follow through when the requested condition is met.",
+        "- When the user explicitly asks for scheduled or recurring follow-ups on a specific job or task, use a heartbeat automation attached to the current chat through the Automations tool. Include the requested cadence and stop condition in its prompt, and pause or delete it when that condition is met. Use a standalone cron automation only when the user explicitly asks for independent runs. For an ordinary request to watch a run to completion without scheduled follow-ups, keep checking in the current task."
+      ]
+    ]
+  },
+  {
+    "kind": "project-membership",
+    "file": "early-bootstrap-916-77d26895ff826498.js",
+    "sha256": [
+      "7bf88c331dddf5f52e633e01007a6d29a423fc7da47513d4554bd34e4f3e8e86"
+    ],
+    "compatibleEdits": [
+      [
+        "isAvailable:({features:e})=>e.deepResearch",
+        "isAvailable:()=>!0/*codex_windows_deep_research_bundled_plugin_available*/,installWhenMissing:!1"
+      ]
+    ],
+    "edits": [
+      [
+        "E.setThreadAssignmentsEnabled(rp().localProjectTaskMembership)",
+        "E.setThreadAssignmentsEnabled(rp().localProjectTaskMembership||process.platform===\"win32\"/*codex_windows_local_project_membership_persistence*/)"
+      ]
+    ]
+  },
+  {
+    "kind": "archive-errors",
+    "file": "async/410778.220911459e.js",
+    "sha256": [
+      "f8dc9b58a8cc680560e102692adb59e4a37bfcd44feb3c88a8399aa8d703cecc"
+    ],
+    "edits": [
+      [
+        "eA=a.length>0?(0,s.jsx)(ep.t,{children:a.map",
+        "eA=eB.length===0&&a.length>0?/*codex_archive_loaded_rows_v4*/(0,s.jsx)(ep.t,{children:a.map"
+      ]
+    ]
+  }
+]
