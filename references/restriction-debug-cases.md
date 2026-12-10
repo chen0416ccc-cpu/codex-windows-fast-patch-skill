@@ -69,6 +69,27 @@ Open the original chat in the Desktop window. Check whether the browser-session 
 
 If discovery still fails on the correct chat route, continue with the plugin's browser diagnostics and record the remaining failure. Test external Chrome separately. Record proxy inheritance from live process environments and connections.
 
+## Windows Chrome host launched through the package alias
+
+On Desktop `26.1117.3838` with app-package core active, the Chrome native
+messaging manifest pointed to the package family's `codex-chrome-native-host.exe`
+execution alias. The AppX manifest declared that alias. Desktop's
+`windows_core_runtime_component_resolved` event named the packaged
+`chrome-extension-host`, and Chrome launched the matching `extension-host.exe`.
+Check those paths, the current extension origin, and the plugin's native-host
+diagnostic before acting on older `chrome-native-hosts-v2.json` records.
+Both legacy files on this machine still listed earlier versions when Chrome
+successfully returned a public HTTPS page through the extension.
+
+If the extension is installed and enabled but missing from the chat's browser
+list, check the browser's own network route. In one dedicated-proxy setup,
+reconnecting the native host alone did not restore discovery. Anonymous direct
+requests to the extension's session and configuration endpoints timed out. After an
+authorized graceful Chrome restart with those destinations proxied, the chat
+discovered Chrome and read both a direct HTTPS site and a proxied HTTPS page.
+A cold restart and a route change were tested together. Preserve the user's
+profile and normal proxy settings when testing a per-launch route.
+
 ## Browser Smoke Target Changes or Fails Independently
 
 A single public test page can change its DOM or fail on one network route while browser control remains healthy. On Desktop `26.1013.3656.1`, Chrome read `https://example.com/` with title `Example Domain` and multilingual body text, but a real DOM query found zero `h1` elements. The historical one-heading assertion would therefore reject a working page read. The in-app browser independently reported `ERR_CONNECTION_CLOSED` for that origin, and an explicit-proxy curl probe failed its TLS handshake; both the proxy probe and the in-app browser successfully reached the official configuration reference, whose AX tree exposed the expected page title and heading.
@@ -1123,7 +1144,16 @@ The Node REPL config builder replaces `env_vars` during Desktop reconciliation. 
 
 Use `python scripts/probe-node-repl-proxy-env.py --pid <root-pid> --pid <current-cua-child-pid>` with x64 Python on x64 Windows to compare proxy variable names without printing their values. Identify the real persistent Desktop root and current `node_repl.exe` or `node.exe ... cua-repl.mjs` children first. The probe reads aligned UTF-16 entries across readable memory regions up to 4 MiB. Success requires the double-null terminator and stable environment pointers; partial/unreadable memory, malformed data or the limit produce `complete=false` and exit 1, with no absence claim. Presence alone does not prove proxy connectivity or browser policy acceptance.
 
+On Desktop `26.1120.5083.0`, the materialized `mcpServers.cua_repl` command uses the package's `node_repl.exe --require-browser-access`. Match the live command and its app-server parent against the manifest. A filter for `node.exe ... cua-repl.mjs` can miss this unified CUA host. Include its `trusted-worker.js` child in the request-side environment check and track the isolated JavaScript kernel separately. On this layout, `-StrictVerifyOnly` can stop at `no current user-local Codex CLI matches` even when the Desktop backend and `CODEX_CLI_PATH` both use the current package. Confirm those live paths before applying the [package-backed runtime diagnosis](#desktop-selects-a-package-backed-cua-runtime).
+
 When the root has the required proxy but its native CUA child loses it, run `scripts/patch_codex_fast_mode_windows_msix.ps1 -OnlyNodeReplProxyEnv -DryRun`. If both the native CUA surface and proxy inheritance are broken, use `-OnlyComputerUseSurfaceAndProxyEnv -DryRun`. These opt-in modes patch only their selected ASAR targets and reject unrelated repair switches. Use the existing signed MSIX and independent installer workflow if deployment is actually needed; a missing proxy in the root requires launch-environment diagnosis instead.
+
+For a proxy-only build, preserve the original ASAR layout. Desktop `26.1117.3838.0`
+has eight unpacked native entries. Repacking an extracted tree with plain
+`asar pack` can move them inside the archive even when their extracted bytes
+compare equal. The proxy-only packer now checks that exactly the selected
+JavaScript entry changed. Before deployment, compare its resulting ASAR with
+the Store source, including unpacked flags, link targets and integrity records.
 
 Run `node scripts/test-node-repl-proxy-env.cjs`, `powershell -NoProfile -File scripts/test-node-repl-proxy-targeted-mode.ps1` and `python -B scripts/test-probe-node-repl-proxy-env.py`. They verify behavior, scope/idempotence/no-write failure paths and synthetic plus task-owned process reads. They do not establish a newly installed Desktop's proxy routing. After a real deployment, verify the CUA child environment and a controlled browser tab. Restarting only its JavaScript kernel does not restart the MCP process.
 
