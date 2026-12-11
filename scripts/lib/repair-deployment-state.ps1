@@ -105,13 +105,17 @@ function New-RepairDeploymentState {
     [Parameter(Mandatory = $true)][string]$UserSid,
     [Parameter(Mandatory = $true)][int]$SessionId,
     [Parameter(Mandatory = $true)][string]$OutputRoot,
-    [Parameter(Mandatory = $true)][string]$TranscriptPath
+    [Parameter(Mandatory = $true)][string]$TranscriptPath,
+    [version]$TargetVersion
   )
   $sourceVersion = [version]$SourcePackage.Version
   if ($sourceVersion.Revision -lt 0 -or $sourceVersion.Revision -ge 65535) {
     throw "Cannot increment repair target revision: $sourceVersion"
   }
-  $targetVersion = [version]::new($sourceVersion.Major, $sourceVersion.Minor, $sourceVersion.Build, $sourceVersion.Revision + 1)
+  $targetVersion = if ($TargetVersion) { $TargetVersion } else {
+    [version]::new($sourceVersion.Major, $sourceVersion.Minor, $sourceVersion.Build, $sourceVersion.Revision + 1)
+  }
+  if ($targetVersion -le $sourceVersion) { throw 'Repair target version must be higher than the registered source package.' }
   $sourceName = [string]$SourcePackage.PackageFullName
   $versionToken = "_${sourceVersion}_"
   if (-not $sourceName.Contains($versionToken)) { throw 'Source package full name does not contain its version.' }

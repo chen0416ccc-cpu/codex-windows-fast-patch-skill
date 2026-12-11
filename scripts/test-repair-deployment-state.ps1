@@ -42,6 +42,17 @@ function New-FixtureState {
     -SessionId $currentProcess.SessionId -OutputRoot $resolvedOutputRoot -TranscriptPath $transcriptPath
 }
 $state = New-FixtureState
+$stagedSource = New-RepairDeploymentState -SourcePackage $source -InstallerProcess $currentProcess -UserSid $sid `
+  -SessionId $currentProcess.SessionId -OutputRoot $resolvedOutputRoot -TranscriptPath $transcriptPath `
+  -TargetVersion ([version]'26.1209.2434.0')
+Assert ($stagedSource.targetVersion -ceq '26.1209.2434.0' -and
+  $stagedSource.targetPackageFullName -ceq 'OpenAI.Codex_26.1209.2434.0_x64__test') `
+  'an explicitly selected staged source determines the deployment checkpoint identity'
+Assert-Throws {
+  New-RepairDeploymentState -SourcePackage $source -InstallerProcess $currentProcess -UserSid $sid `
+    -SessionId $currentProcess.SessionId -OutputRoot $resolvedOutputRoot -TranscriptPath $transcriptPath `
+    -TargetVersion ([version]'26.1016.8120.0')
+} 'deployment target must remain higher than the registered source package'
 Write-RepairDeploymentState -Path $statePath -State $state
 $read = Read-RepairDeploymentState $statePath
 Assert ($read.targetPackageFullName -ceq $target.PackageFullName) 'target identity uses exactly one revision increment'

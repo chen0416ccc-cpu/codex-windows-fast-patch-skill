@@ -23,11 +23,11 @@ if (profile.native) {
   const start = original.indexOf('["### Automations",');
   const end = original.indexOf('].join("\\n")', start) + '].join("\\n")'.length;
   assert(start >= 0 && end > start);
-  const promptText = vm.runInNewContext(original.slice(start, end), {p: false});
+  const promptText = vm.runInNewContext(original.slice(start, end), {p: false, c: false});
   assert.match(promptText, /scheduled check-ins on a specific job or task, set up the automation in the current chat by default/);
   assert.match(promptText, /monitor a job or task without requesting a schedule, keep checking in the current task without creating an automation/);
   assert.match(promptText, /Unless the user asks for periodic updates/);
-  assert.match(promptText, /search for the `automation_update` tool first/);
+  assert.match(promptText, /search for the `automation_update` tool first|Search for and use `automation_update` for local tasks/);
   assert.match(promptText, /set_thread_archived/);
   checks += 8;
 

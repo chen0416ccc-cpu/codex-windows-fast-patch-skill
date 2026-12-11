@@ -101,16 +101,33 @@ function request(method, params) {
   }
 })();
 '@
-  $probePath = Join-Path (Split-Path -Parent $StatePath) ('model-list-probe-' + [guid]::NewGuid().ToString('N') + '.cjs')
+  $probeDir = Split-Path -Parent $StatePath
+  $probePath = Join-Path $probeDir ('model-list-probe-' + [guid]::NewGuid().ToString('N') + '.cjs')
   [IO.File]::WriteAllText($probePath, $probe, [Text.UTF8Encoding]::new($false))
+  $effectiveCliPath = $CliPath
+  $copiedCliPath = $null
+  if ($CliPath -match '(?i)[\\/]WindowsApps[\\/]') {
+    $copiedCliPath = Join-Path $probeDir ('codex-probe-cli-' + [guid]::NewGuid().ToString('N') + '.exe')
+    [IO.File]::Copy($CliPath, $copiedCliPath, $true)
+    $srcHash = (Get-FileHash -LiteralPath $CliPath -Algorithm SHA256).Hash
+    $dstHash = (Get-FileHash -LiteralPath $copiedCliPath -Algorithm SHA256).Hash
+    if ($srcHash -cne $dstHash) {
+      if ([IO.File]::Exists($copiedCliPath)) { [IO.File]::Delete($copiedCliPath) }
+      throw "Temporary CLI copy hash mismatch for model/list probe: $CliPath"
+    }
+    $effectiveCliPath = $copiedCliPath
+  }
   $previousErrorActionPreference = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    $result = @(& $node.Source $probePath $CliPath 2>&1)
+    $result = @(& $node.Source $probePath $effectiveCliPath 2>&1)
     $probeExitCode = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $previousErrorActionPreference
     [IO.File]::Delete($probePath)
+    if ($copiedCliPath -and [IO.File]::Exists($copiedCliPath)) {
+      [IO.File]::Delete($copiedCliPath)
+    }
   }
   if ($probeExitCode -ne 0) { throw "app-server model/list verification failed: $($result -join ' ')" }
   $parsed = (($result -join '').Trim()) | ConvertFrom-Json -ErrorAction Stop

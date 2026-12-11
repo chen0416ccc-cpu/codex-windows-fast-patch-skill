@@ -5,6 +5,8 @@ param(
   [Parameter(Mandatory = $true)][string]$ExpectedUserSid,
   [Parameter(Mandatory = $true)][int]$ExpectedSessionId,
   [Parameter(Mandatory = $true)][string]$ExpectedPackageFullName,
+  [string]$ExpectedPatchSourcePackageFullName,
+  [string]$ExpectedPatchSourcePackageInstallLocation,
   [switch]$ResumePreparedBuild,
   [string]$PreparedTranscriptPath,
   [string[]]$CustomModels = @('gpt-6-astra', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'),
@@ -264,9 +266,27 @@ function Get-NodeReplTrustedPathsPatchResult {
 }
 
 function Get-CodexPackage {
+  param([string]$PackageFullName)
+  if ($PackageFullName) {
+    $allUserPackages = @(Get-AppxPackage -Name OpenAI.Codex -AllUsers -ErrorAction Stop |
+      Where-Object { $_.PackageFullName -ceq $PackageFullName })
+    if ($allUserPackages.Count -ne 1) { throw "Expected exactly one all-user Codex package: $PackageFullName" }
+    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $registration = @($allUserPackages[0].PackageUserInformation | Where-Object {
+      $securityId = $_.UserSecurityId
+      $sid = if ($securityId.PSObject.Properties['Sid']) { [string]$securityId.Sid }
+        elseif ($securityId.PSObject.Properties['Value']) { [string]$securityId.Value }
+        else { [string]$securityId }
+      ($sid -eq 'S-1-5-18' -and [string]$_.InstallState -eq 'Staged') -or
+        ($sid -eq $currentSid -and [string]$_.InstallState -in @('Installed', 'Staged'))
+    })
+    if ($registration.Count -ne 1) { throw 'The explicit patch source is not registered to this user or staged for SYSTEM.' }
+    $package = $allUserPackages[0]
+  } else {
   $package = Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop |
     Sort-Object Version -Descending |
     Select-Object -First 1
+  }
   if (-not $package -or -not (Test-Path -LiteralPath $package.InstallLocation -PathType Container)) {
     throw 'The current-user Codex MSIX package is unavailable.'
   }
@@ -613,16 +633,35 @@ function request(method, params) {
   $errorPath = Join-Path $OutputRoot 'model-list.stderr.log'
   # Windows PowerShell 5.1 strips embedded double quotes from native -e args.
   # A file preserves the exact JavaScript bytes and keeps CLI paths separate.
+  # Node.js child_process.spawn throws EPERM when launching executables directly
+  # inside the protected WindowsApps directory; copy the verified CLI to a
+  # temporary local path for the probe and remove it immediately afterwards.
   $probePath = Join-Path $OutputRoot ('model-list-probe-' + [guid]::NewGuid().ToString('N') + '.cjs')
   [IO.File]::WriteAllText($probePath, $probe, [Text.UTF8Encoding]::new($false))
+  $effectiveCliPath = $CliPath
+  $copiedCliPath = $null
+  if ($CliPath -match '(?i)[\\/]WindowsApps[\\/]') {
+    $copiedCliPath = Join-Path $OutputRoot ('codex-probe-cli-' + [guid]::NewGuid().ToString('N') + '.exe')
+    [IO.File]::Copy($CliPath, $copiedCliPath, $true)
+    $srcHash = (Get-FileHash -LiteralPath $CliPath -Algorithm SHA256).Hash
+    $dstHash = (Get-FileHash -LiteralPath $copiedCliPath -Algorithm SHA256).Hash
+    if ($srcHash -cne $dstHash) {
+      if ([IO.File]::Exists($copiedCliPath)) { [IO.File]::Delete($copiedCliPath) }
+      throw "Temporary CLI copy hash mismatch for model/list probe: $CliPath"
+    }
+    $effectiveCliPath = $copiedCliPath
+  }
   $previousErrorActionPreference = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    $result = @(& $node.Source $probePath $CliPath 2> $errorPath)
+    $result = @(& $node.Source $probePath $effectiveCliPath 2> $errorPath)
     $probeExitCode = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $previousErrorActionPreference
     [IO.File]::Delete($probePath)
+    if ($copiedCliPath -and [IO.File]::Exists($copiedCliPath)) {
+      [IO.File]::Delete($copiedCliPath)
+    }
   }
   if ($probeExitCode -ne 0) {
     $detail = if (Test-Path -LiteralPath $errorPath) { Get-Content -LiteralPath $errorPath -Raw } else { 'no diagnostic output' }
@@ -669,18 +708,141 @@ function Test-ComputerUseStrictVerification {
   Write-Log 'Computer Use StrictVerifyOnly passed without native screenshot or input.'
 }
 
+function Wait-DesktopRuntimeExtraction {
+  param(
+    [Parameter(Mandatory = $true)][object]$Package,
+    [int]$TimeoutSeconds = 90
+  )
+  $resourcesRoot = Join-Path $Package.InstallLocation 'app\resources'
+  $packageCodex = Join-Path $resourcesRoot 'codex.exe'
+  $packageNode = Join-Path $resourcesRoot 'cua_node\bin\node.exe'
+  $packageNodeRepl = Join-Path $resourcesRoot 'cua_node\bin\node_repl.exe'
+  if (-not (Test-Path -LiteralPath $packageCodex -PathType Leaf)) { return }
+  $codexHash = (Get-FileHash -LiteralPath $packageCodex -Algorithm SHA256).Hash
+  $nodeHash = if (Test-Path -LiteralPath $packageNode -PathType Leaf) { (Get-FileHash -LiteralPath $packageNode -Algorithm SHA256).Hash } else { $null }
+  $nodeReplHash = if (Test-Path -LiteralPath $packageNodeRepl -PathType Leaf) { (Get-FileHash -LiteralPath $packageNodeRepl -Algorithm SHA256).Hash } else { $null }
+  $localCodexRoot = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex'
+  $localBinRoot = Join-Path $localCodexRoot 'bin'
+  $localCuaRoot = Join-Path $localCodexRoot 'runtimes\cua_node'
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    $liveProcs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $_.ExecutablePath -ieq $packageCodex -or $_.ExecutablePath -ieq $packageNodeRepl
+    })
+    if ($liveProcs.Count -gt 0) {
+      Write-Log 'Desktop runtime ready in package-backed mode.'
+      return
+    }
+    $codexMatched = $false
+    if (Test-Path -LiteralPath $localBinRoot -PathType Container) {
+      foreach ($dir in @(Get-ChildItem -LiteralPath $localBinRoot -Directory -ErrorAction SilentlyContinue)) {
+        $cand = Join-Path $dir.FullName 'codex.exe'
+        if (Test-Path -LiteralPath $cand -PathType Leaf) {
+          try {
+            if ((Get-FileHash -LiteralPath $cand -Algorithm SHA256 -ErrorAction Stop).Hash -ceq $codexHash) {
+              $codexMatched = $true; break
+            }
+          } catch {}
+        }
+      }
+    }
+    $cuaMatched = (-not $nodeHash -or -not $nodeReplHash)
+    if (-not $cuaMatched -and (Test-Path -LiteralPath $localCuaRoot -PathType Container)) {
+      foreach ($dir in @(Get-ChildItem -LiteralPath $localCuaRoot -Directory -ErrorAction SilentlyContinue)) {
+        $n = Join-Path $dir.FullName 'bin\node.exe'
+        $nr = Join-Path $dir.FullName 'bin\node_repl.exe'
+        if ((Test-Path -LiteralPath $n -PathType Leaf) -and (Test-Path -LiteralPath $nr -PathType Leaf)) {
+          try {
+            if ((Get-FileHash -LiteralPath $n -Algorithm SHA256 -ErrorAction Stop).Hash -ceq $nodeHash -and
+                (Get-FileHash -LiteralPath $nr -Algorithm SHA256 -ErrorAction Stop).Hash -ceq $nodeReplHash) {
+              $cuaMatched = $true; break
+            }
+          } catch {}
+        }
+      }
+    }
+    if ($codexMatched -and $cuaMatched) {
+      Write-Log 'Desktop user-local CLI and CUA runtime extraction verified.'
+      return
+    }
+    Start-Sleep -Seconds 2
+  }
+  Write-Log "Desktop runtime extraction wait timed out after ${TimeoutSeconds}s; proceeding to strict verification."
+}
+
+function Send-RepairEnvironmentChangeBroadcast {
+  if (-not ('CodexRepairEnvBroadcast' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class CodexRepairEnvBroadcast {
+  [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+  public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint flags, uint timeout, out UIntPtr result);
+}
+'@
+  }
+  $result = [UIntPtr]::Zero
+  $null = [CodexRepairEnvBroadcast]::SendMessageTimeout([IntPtr]0xffff, 0x001A, [UIntPtr]::Zero, 'Environment', 0x0002, 5000, [ref]$result)
+}
+
+function Clear-StaleManagedCodexCliUserPin {
+  param([Parameter(Mandatory = $true)][object]$Package)
+  $userPin = [Environment]::GetEnvironmentVariable('CODEX_CLI_PATH', 'User')
+  if ([string]::IsNullOrWhiteSpace($userPin)) { return $null }
+  $localBinRoot = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin')).TrimEnd('\')
+  try { $fullPin = [IO.Path]::GetFullPath($userPin) } catch { return $null }
+  if (-not $fullPin.StartsWith($localBinRoot + '\', [StringComparison]::OrdinalIgnoreCase)) { return $null }
+  $rel = $fullPin.Substring($localBinRoot.Length + 1)
+  if ($rel -notmatch '^[0-9a-f]{16}\\codex\.exe$') { return $null }
+  $packageCodex = Join-Path $Package.InstallLocation 'app\resources\codex.exe'
+  if ((Test-Path -LiteralPath $fullPin -PathType Leaf) -and (Test-Path -LiteralPath $packageCodex -PathType Leaf)) {
+    try {
+      if ((Get-FileHash -LiteralPath $fullPin -Algorithm SHA256).Hash -ceq (Get-FileHash -LiteralPath $packageCodex -Algorithm SHA256).Hash) {
+        return $null
+      }
+    } catch {}
+  }
+  [Environment]::SetEnvironmentVariable('CODEX_CLI_PATH', $null, 'User')
+  if ([Environment]::GetEnvironmentVariable('CODEX_CLI_PATH', 'Process')) {
+    [Environment]::SetEnvironmentVariable('CODEX_CLI_PATH', $null, 'Process')
+  }
+  Send-RepairEnvironmentChangeBroadcast
+  Write-Log "cleared stale managed User CODEX_CLI_PATH before launch so Desktop can extract the updated CLI: $userPin"
+  return $userPin
+}
+
+function Restore-ManagedCodexCliUserPin {
+  param([string]$PreviousValue)
+  if ([string]::IsNullOrWhiteSpace($PreviousValue)) { return }
+  [Environment]::SetEnvironmentVariable('CODEX_CLI_PATH', $PreviousValue, 'User')
+  Send-RepairEnvironmentChangeBroadcast
+  Write-Log "restored previous managed User CODEX_CLI_PATH: $PreviousValue"
+}
+
 function Start-AndValidateCodex {
   param(
     [object]$Package,
     [version]$PatchedVersion
   )
-  $entry = Get-InstalledAppxApplicationEntry -Package $Package
-  $appUserModelId = Start-InstalledAppxPackage -Package $Package
-  $process = Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -StableSeconds 4
-  Write-Log "Codex process start verified: pid=$($process.Id) version=$($Package.Version) aumid=$appUserModelId"
+  $savedUserCliPin = $null
   if ([version]$Package.Version -eq $PatchedVersion) {
-    $null = Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $Package)
-    Test-ComputerUseStrictVerification
+    $savedUserCliPin = Clear-StaleManagedCodexCliUserPin -Package $Package
+  }
+  try {
+    $entry = Get-InstalledAppxApplicationEntry -Package $Package
+    $appUserModelId = Start-InstalledAppxPackage -Package $Package
+    $process = Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -StableSeconds 4
+    Write-Log "Codex process start verified: pid=$($process.Id) version=$($Package.Version) aumid=$appUserModelId"
+    if ([version]$Package.Version -eq $PatchedVersion) {
+      $null = Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $Package)
+      Wait-DesktopRuntimeExtraction -Package $Package -TimeoutSeconds 90
+      Test-ComputerUseStrictVerification
+    }
+  } catch {
+    if ($savedUserCliPin) {
+      try { Restore-ManagedCodexCliUserPin -PreviousValue $savedUserCliPin } catch {}
+    }
+    throw
   }
 }
 
@@ -730,18 +892,66 @@ try {
   if ($identitySid -cne $ExpectedUserSid -or $sessionId -ne $ExpectedSessionId) {
     throw "Elevated installer identity/session does not match the requesting Desktop session: sid=$identitySid session=$sessionId"
   }
-  $package = Get-CodexPackage
-  if ($package.PackageFullName -cne $ExpectedPackageFullName) {
-    throw "Codex package changed before deployment: expected=$ExpectedPackageFullName actual=$($package.PackageFullName)"
+  $registeredPackage = Get-CodexPackage
+  if ($registeredPackage.PackageFullName -cne $ExpectedPackageFullName) {
+    throw "Registered Codex package changed before deployment: expected=$ExpectedPackageFullName actual=$($registeredPackage.PackageFullName)"
   }
+  $package = if ($ExpectedPatchSourcePackageFullName) {
+    $allUserMatch = @(Get-AppxPackage -Name OpenAI.Codex -AllUsers -ErrorAction Stop |
+      Where-Object { $_.PackageFullName -ceq $ExpectedPatchSourcePackageFullName })
+    if ($allUserMatch.Count -eq 1) {
+      $candidate = Get-CodexPackage -PackageFullName $ExpectedPatchSourcePackageFullName
+    } elseif ($ExpectedPatchSourcePackageInstallLocation -and
+        (Test-Path -LiteralPath (Join-Path $ExpectedPatchSourcePackageInstallLocation 'AppxManifest.xml') -PathType Leaf)) {
+      [xml]$srcManifest = Get-Content -LiteralPath (Join-Path $ExpectedPatchSourcePackageInstallLocation 'AppxManifest.xml') -Raw
+      $srcId = $srcManifest.Package.Identity
+      if ($srcId.Name -cne 'OpenAI.Codex' -or $srcId.Publisher -cne $registeredPackage.Publisher) {
+        throw 'Explicit patch source directory identity or publisher mismatch.'
+      }
+      $candidate = [pscustomobject]@{
+        PackageFullName = $ExpectedPatchSourcePackageFullName
+        Version = [string]$srcId.Version
+        InstallLocation = $ExpectedPatchSourcePackageInstallLocation
+        Publisher = [string]$srcId.Publisher
+      }
+    } else {
+      throw "Expected exactly one all-user Codex package or valid source directory: $ExpectedPatchSourcePackageFullName"
+    }
+    $candVer = [version]$candidate.Version
+    $regVer = [version]$registeredPackage.Version
+    $sameMajorMinorBuild = ($candVer.Major -eq $regVer.Major -and $candVer.Minor -eq $regVer.Minor -and $candVer.Build -eq $regVer.Build)
+    if ($candVer -le $regVer -and -not $sameMajorMinorBuild) {
+      throw 'The explicit patch source must be newer than or the same build as the currently registered package.'
+    }
+    $candidate
+  } else { $registeredPackage }
+  if ($package.PackageFullName -cne $ExpectedPackageFullName) {
+    if (-not $ExpectedPatchSourcePackageFullName -or $package.PackageFullName -cne $ExpectedPatchSourcePackageFullName) {
+      throw "Codex package changed before deployment: expected source=$ExpectedPatchSourcePackageFullName actual=$($package.PackageFullName)"
+    }
+  }
+  $patchSourcePackage = $package
+  $patchSourcePackageVersion = [version]$patchSourcePackage.Version
+  $patchSourcePackageInstallLocation = $patchSourcePackage.InstallLocation
+  if ($ExpectedPatchSourcePackageFullName -and
+      ($patchSourcePackage.PackageFullName -cne $ExpectedPatchSourcePackageFullName -or
+       $patchSourcePackageInstallLocation -ine $ExpectedPatchSourcePackageInstallLocation)) {
+    throw 'Selected patch source package identity or install location changed before the repair started.'
+  }
+  $registeredVersion = [version]$registeredPackage.Version
+  $versionFloor = if ($registeredVersion -gt $patchSourcePackageVersion) { $registeredVersion } else { $patchSourcePackageVersion }
+  $plannedTargetVersion = [version]::new($versionFloor.Major, $versionFloor.Minor, $versionFloor.Build, $versionFloor.Revision + 1)
+  if ($ExpectedPatchSourcePackageFullName) { $package = $registeredPackage }
   if (-not (Test-MsixAdministrator)) { throw 'This package requires an elevated installer; UAC elevation was not established.' }
   Assert-MsixExternalExecutor $package
   Write-Log "installer identity verified: $identity"
-  Write-Log "source package verified: $($package.PackageFullName)"
+  Write-Log "registered package verified: $($registeredPackage.PackageFullName)"
+  Write-Log "patch source package verified: $($patchSourcePackage.PackageFullName)"
   $script:RepairStatePath = $transcriptFullPath + '.state.json'
   if (Test-Path -LiteralPath $script:RepairStatePath) { throw 'Deployment state already exists; refusing to overwrite another attempt.' }
   $script:RepairDeploymentState = New-RepairDeploymentState -SourcePackage $package -InstallerProcess (Get-Process -Id $PID) `
-    -UserSid $identitySid -SessionId $sessionId -OutputRoot $resolvedOutputRoot -TranscriptPath $transcriptFullPath
+    -UserSid $identitySid -SessionId $sessionId -OutputRoot $resolvedOutputRoot -TranscriptPath $transcriptFullPath `
+    -TargetVersion $plannedTargetVersion
   Save-RepairCheckpoint
   Write-Log "deployment state: $script:RepairStatePath"
 
@@ -766,8 +976,9 @@ try {
   $env:npm_config_cache = Join-Path $tempRoot 'npm-cache'
 
   $patchOutput = Join-Path $resolvedOutputRoot 'patched-build'
+  $patchSourceRoot = $patchSourcePackageInstallLocation
   $patchParameters = @{
-    AppPath = Join-Path $package.InstallLocation 'app'
+    AppPath = Join-Path $patchSourceRoot 'app'
     InstallPrerequisites = $true
     # The recovery package is built after patching; keep makeappx and signtool available.
     CleanupWindowsSdkAfterInstall = $false
@@ -775,6 +986,7 @@ try {
     OutputRoot = $patchOutput
     AsarWorkRoot = $tempRoot
     CustomModels = $CustomModels
+    MinimumPackageVersion = [string]$versionFloor
   }
   if ($ResumePreparedBuild) {
     $patchText = $preparedPatchText
@@ -807,7 +1019,7 @@ try {
     throw 'Full non-phone patch report has no recognized Node REPL trusted-path result.'
   }
 
-  $packageShortId = Split-Path -Leaf $package.InstallLocation | ForEach-Object { $_ -replace '_x64__.*$', '' }
+  $packageShortId = Split-Path -Leaf $patchSourceRoot | ForEach-Object { $_ -replace '_x64__.*$', '' }
   $artifactDir = Join-Path (Join-Path $patchOutput $packageShortId) 'artifacts'
   $patchedCandidates = @(Get-ChildItem -LiteralPath $artifactDir -Filter '*_patched.msix' -File)
   if ($patchedCandidates.Count -ne 1) {
@@ -833,8 +1045,7 @@ try {
     }
   }
   $patchedInfo = Get-MsixManifestInfo $patchedMsix
-  $sourceVersion = [version]$package.Version
-  $expectedPatchedVersion = [version]::new($sourceVersion.Major, $sourceVersion.Minor, $sourceVersion.Build, $sourceVersion.Revision + 1)
+  $expectedPatchedVersion = $plannedTargetVersion
   if ($patchedInfo.Version -ne $expectedPatchedVersion) {
     throw "Unexpected patched package version: expected=$expectedPatchedVersion actual=$($patchedInfo.Version)"
   }
@@ -845,7 +1056,7 @@ try {
   if ($ResumePreparedBuild) {
     Remove-PreparedRecoveryArtifacts -OutputRoot $resolvedOutputRoot -SentinelId $sentinelId
   }
-  Copy-RecoveryPackageLayout -SourceRoot $package.InstallLocation -DestinationRoot $recoveryRoot
+  Copy-RecoveryPackageLayout -SourceRoot $registeredPackage.InstallLocation -DestinationRoot $recoveryRoot
   $recoveryManifest = Join-Path $recoveryRoot 'AppxManifest.xml'
   $recoveryVersion = Set-MsixUpdateVersion -ManifestPath $recoveryManifest -MinimumVersion $patchedInfo.Version
   if ($recoveryVersion -le $patchedInfo.Version) { throw 'Recovery package version must exceed the patched package version.' }
@@ -874,7 +1085,7 @@ try {
   # Post-launch strict verification independently checks the selected runtime.
   Initialize-CuaRuntimeProxy
 
-  $script:RepairDeploymentState.recoveryPackageFullName = ([string]$package.PackageFullName).Replace("_$($package.Version)_", "_${recoveryVersion}_")
+  $script:RepairDeploymentState.recoveryPackageFullName = ([string]$registeredPackage.PackageFullName).Replace("_$($registeredPackage.Version)_", "_${recoveryVersion}_")
   $script:RepairDeploymentState.stage = 'deploying'
   # Fail closed here: the next call can shut down Desktop.
   Save-RepairCheckpoint
