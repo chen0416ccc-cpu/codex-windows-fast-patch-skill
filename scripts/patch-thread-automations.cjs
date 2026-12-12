@@ -23,13 +23,6 @@ profiles.push({
   ],
 });
 profiles.push({
-  version: '26.1209.2433.0',
-  file: '.vite/build/early-bootstrap-868-cd0ff5e4458dd792.js',
-  sha256: '5889ed6d96b457f5e59857106be6160d34069f3bfd7597d4b6eb5428db915d93',
-  native: true,
-  witnesses: profiles.find(profile => profile.native).witnesses,
-});
-profiles.push({
   version: '26.1209.2770.0',
   file: '.vite/build/early-bootstrap-868-c7d409e86af173dd.js',
   sha256: '97996c3266867ae37d90c5e6f63f942b850f3e129dae491ea32f582c433698bd',
@@ -49,8 +42,6 @@ function transform(source, profile) {
   const projectEdits = [
     require('./project-26112312889-profiles.json')[0].edits,
     require('./project-2612015006-profiles.json')[0].edits,
-    require('./project-2612092433-profiles.json')[0].edits,
-    require('./project-2612092770-profiles.json')[0].edits,
   ];
   for (const overlays of [[], ...projectEdits]) {
     try {

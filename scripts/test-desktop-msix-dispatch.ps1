@@ -55,7 +55,7 @@ try {
     foreach($line in $entry) {
       $report=$line.Substring($line.IndexOf(':')+1)|ConvertFrom-Json
       if($report.file) {
-        if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2433.0') -and $report.status -eq 'already-open-native')){throw 'Original heartbeat was not patched'}
+        if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2770.0') -and $report.status -eq 'already-open-native')){throw 'Unexpected original heartbeat status'}
       } else {
         if(@($report.files|Where-Object status -ne 'patched').Count){throw 'Original desktop files were not patched'}
         if($mode -eq 'models' -and @($report.files.kinds|Where-Object{$_ -eq 'trusted-paths'}).Count){throw 'Model-only mode included trust edits'}

@@ -11,9 +11,9 @@ const {spawnSync} = require('node:child_process');
 const desktop = require('./patch-desktop-261029.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the original extracted Desktop 26.1209.2433 ASAR');
+assert(root, 'Pass the original extracted Desktop 26.1209.2770 ASAR');
 const manifest = desktop.resolveManifest(rel => fs.existsSync(path.join(root, rel)));
-assert.equal(manifest.version, '26.1209.2433.0');
+assert.equal(manifest.version, '26.1209.2770.0');
 assert.equal(manifest.files.length, 22);
 const models = ['fixture-model'];
 const originals = new Map([...manifest.files, ...manifest.native].map(p =>
@@ -130,7 +130,7 @@ async function main() {
       if (edit.kind === 'ultra-host') {
         for (const custom of [false, true]) for (const gate of [false, true]) {
           const config = {model_provider: 'configured'};
-          const value = evaluate('({' + edit.after + '})', {m: config, t: {}, nm: {ie: () => gate},
+        const value = evaluate('({' + edit.after + '})', {m: config, t: {}, ng: {ie: () => gate},
             tk: {cc: value => { assert.equal(value, config); return custom; }}});
           assert.equal(value.includeUltraReasoningEffort, custom || gate);
         }

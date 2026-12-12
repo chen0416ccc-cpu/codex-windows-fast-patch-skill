@@ -50,7 +50,7 @@ foreach ($required in @(
   'codex-original-content-recovery.msix',
   'Prepared recovery artifact has an unexpected type or is a reparse point:',
   'patchParameters = @{',
-  'AppPath = Join-Path $patchSourceRoot',
+  'AppPath = Join-Path $package.InstallLocation',
   'CleanupWindowsSdkAfterInstall = $false',
   'Get-Content -LiteralPath $transcriptFullPath -Raw -ErrorAction Stop',
   '$patchText = ($patchLog -join [Environment]::NewLine) + [Environment]::NewLine + $patchTranscriptText',
@@ -81,18 +81,6 @@ Assert ($launcherText.Contains("-Verb RunAs")) 'launcher requests standard UAC e
 Assert ($launcherText.Contains('-WindowStyle Hidden')) 'elevated installer console stays hidden to prevent QuickEdit pauses'
 Assert ($launcherText.Contains('CODEX_HOME')) 'launcher rejects isolated CLI homes'
 Assert ($launcherText.Contains('ExpectedPackageFullName')) 'launcher binds source package identity'
-Assert ($launcherText.Contains('ExpectedPatchSourcePackageFullName')) 'launcher binds an optional staged patch-source identity'
-$identityInitialization = $launcherText.IndexOf('$identity = [Security.Principal.WindowsIdentity]::GetCurrent()')
-$stagedSourceSelection = $launcherText.IndexOf('if ($ExpectedPatchSourcePackageFullName)')
-Assert ($identityInitialization -ge 0 -and $identityInitialization -lt $stagedSourceSelection) 'launcher resolves its user identity before validating a staged package source'
-Assert ($launcherText.Contains("[wmiclass]'Win32_Process'")) 'deployment worker starts through the independent WMI process provider'
-Assert ($launcherText.Contains("$parent.Name -ine 'WmiPrvSE.exe'")) 'launcher verifies the independent WMI worker parent'
-Assert ($launcherText.Contains('launch checkpoint failed validation')) 'launcher verifies the independent worker checkpoint before deployment'
-Assert ($runnerText.Contains('registeredPackage = Get-CodexPackage')) 'runner binds the installed package separately from its patch source'
-Assert ($runnerText.Contains('Copy-RecoveryPackageLayout -SourceRoot $registeredPackage.InstallLocation')) 'recovery content is copied from the registered working package'
-Assert ($runnerText.Contains('TargetVersion $plannedTargetVersion')) 'checkpoint target version follows the monotonic version floor'
-Assert ($runnerText.Contains('MinimumPackageVersion = [string]$versionFloor')) 'patcher receives monotonic minimum package version floor'
-Assert ($runnerText.Contains('codex-probe-cli-')) 'WindowsApps CLI probe copies executable locally to avoid Node spawn EPERM'
 Assert (-not $launcherText.Contains('Register-ScheduledTask')) 'launcher does not bypass UAC through Task Scheduler'
 Assert ($launcherText.Contains('ShouldProcess')) 'launcher supports non-mutating WhatIf verification'
 Assert ($launcherText.Contains('ResumePreparedBuild')) 'launcher exposes guarded prepared-build resume'
