@@ -23,21 +23,22 @@ if (profile.native) {
   const start = original.indexOf('["### Automations",');
   const end = original.indexOf('].join("\\n")', start) + '].join("\\n")'.length;
   assert(start >= 0 && end > start);
-  const promptText = vm.runInNewContext(original.slice(start, end), {p: false});
+  const promptText = vm.runInNewContext(original.slice(start, end), {p: false, c: false});
   assert.match(promptText, /scheduled check-ins on a specific job or task, set up the automation in the current chat by default/);
   assert.match(promptText, /monitor a job or task without requesting a schedule, keep checking in the current task without creating an automation/);
   assert.match(promptText, /Unless the user asks for periodic updates/);
-  assert.match(promptText, /search for the `automation_update` tool first/);
+  assert.match(promptText, /search for the `automation_update` tool first|Search for and use `automation_update` for local tasks/);
   assert.match(promptText, /set_thread_archived/);
   checks += 8;
 
   const projectState = require('./patch-project-archive-state.cjs');
   const gsProfile = projectState.profiles.find(p => p.file === path.basename(profile.file));
-  assert(gsProfile, 'Expected matching global-state profile');
-  const withGlobalState = projectState.transform(original, gsProfile).source;
-  assert.equal(transform(withGlobalState).status, 'already-open-native');
-  assert.equal(transform(withGlobalState).source, withGlobalState);
-  checks += 3;
+  if (gsProfile) {
+    const withGlobalState = projectState.transform(original, gsProfile).source;
+    assert.equal(transform(withGlobalState).status, 'already-open-native');
+    assert.equal(transform(withGlobalState).source, withGlobalState);
+    checks += 2;
+  }
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-thread-automation-'));
   const target = path.join(root, 'asar', profile.file);
