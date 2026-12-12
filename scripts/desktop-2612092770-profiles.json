@@ -27,6 +27,10 @@
     {
       "file": ".vite/build/early-bootstrap.js",
       "sha256": "d039aaf35941bb853128c3b26ef7bf7bcb61b46a432f1ab9abc036d1c88796fd",
+      "proxyOnly": {
+        "sha256": "62059f5ef3bbe6a29b031ffd13295ddc7270a225918354d003659f3bf97281b5",
+        "after": "let e=`CODEX_WINDOWS_REGISTERED_CORE`;_=[...new Set([...n,e,...[\"HTTP_PROXY\",\"HTTPS_PROXY\",\"ALL_PROXY\",\"NO_PROXY\",\"http_proxy\",\"https_proxy\",\"all_proxy\",\"no_proxy\"].filter(e=>process.env[e])])];/*CODEX_NODE_REPL_PROXY_ENV_V1*/"
+      },
       "edits": [
         {
           "kind": "trusted-paths",

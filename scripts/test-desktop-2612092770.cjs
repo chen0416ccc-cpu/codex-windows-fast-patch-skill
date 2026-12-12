@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const {EventEmitter} = require('node:events');
 const {spawnSync} = require('node:child_process');
 const desktop = require('./patch-desktop-261029.cjs');
+const {patchSource: patchProxySource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
 assert(root, 'Pass the original extracted Desktop 26.1209.2770 ASAR');
@@ -43,6 +44,14 @@ async function main() {
     if (profile.edits.length > 1) {
       const edit = profile.edits.find(e => e.kind.startsWith('startup-')) ?? profile.edits[0];
       assert.throws(() => desktop.transform(source.replace(edit.before, edit.after), profile, models), /Unsupported/);
+    }
+    if (profile.proxyOnly) {
+      const proxy = patchProxySource(source);
+      assert.equal(proxy.status, 'patched');
+      assert.equal(crypto.createHash('sha256').update(proxy.source).digest('hex'), profile.proxyOnly.sha256);
+      assert.equal(desktop.restore(proxy.source, profile), source);
+      assert.equal(desktop.transform(proxy.source, profile, models).source, patched.source);
+      assert.throws(() => desktop.transform(proxy.source + '\n// drift', profile, models), /Unsupported/);
     }
     for (const edit of profile.edits) {
       if (edit.kind === 'custom-models') {
@@ -192,14 +201,23 @@ async function main() {
     assert(!fs.existsSync(backup));
     assert.equal(fs.readFileSync(path.join(work, manifest.files[0].file), 'utf8'), originals.get(manifest.files[0].file));
     fs.writeFileSync(path.join(work, last), originals.get(last));
+    const proxyProfile = manifest.files.find(profile => profile.proxyOnly);
+    assert(proxyProfile, 'Missing pinned proxy-only composition fixture');
+    const proxyTarget = path.join(work, proxyProfile.file);
+    const proxyOnly = patchProxySource(originals.get(proxyProfile.file)).source;
+    fs.writeFileSync(proxyTarget, proxyOnly);
     desktop.patchFiles(work, backup, models, false, 'model-experience');
+    assert.equal(fs.readFileSync(proxyTarget, 'utf8'), proxyOnly);
     assert(desktop.patchFiles(work, backup, models, false, 'model-experience').files.every(p => p.status === 'already-patched'));
     desktop.patchFiles(work, backup, models);
+    assert.equal(fs.readFileSync(proxyTarget, 'utf8'),
+      desktop.transform(originals.get(proxyProfile.file), proxyProfile, models).source);
+    assert.equal(fs.readFileSync(path.join(backup, proxyProfile.file), 'utf8'), originals.get(proxyProfile.file));
     assert(desktop.patchFiles(work, backup, models).files.every(p => p.status === 'already-patched'));
     assert.equal(desktop.patchFiles(work, backup, ['updated-model'], false, 'model-experience').files.filter(p => p.status === 'patched').length, 1);
   } finally { fs.rmSync(fixture, {recursive: true, force: true}); }
   console.log(JSON.stringify({version: manifest.version, files: manifest.files.length, native: manifest.native.length,
     counts, accessProgramsPreserved: true, pendingRequirementsPreserved: true, conversationProviderPreserved: true,
-    rendererRecoveryPreserved: true, preflightAtomic: true, modelUpdates: true}));
+    rendererRecoveryPreserved: true, preflightAtomic: true, modelUpdates: true, proxyOnlyUpgrade: true}));
 }
 main().catch(error => { console.error(error.stack?.slice(-2000) ?? error.message); process.exitCode = 1; });

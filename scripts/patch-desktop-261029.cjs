@@ -65,7 +65,16 @@ function restoreState(source, profile) {
   }
   // An opt-in membership edit may coexist, but must restore the same pinned hash.
   for (const state of states) {
-    if (hash(state.source) === profile.sha256) return { original: state.source, appliedEdits: [], projectEdits: state.projectEdits };
+    const sourceHash = hash(state.source);
+    if (sourceHash === profile.sha256) return { original: state.source, appliedEdits: [], projectEdits: state.projectEdits };
+    // The targeted proxy patch uses a different quote style. Only upgrade a pinned complete asset.
+    if (profile.proxyOnly?.sha256 === sourceHash) {
+      const proxyEdit = profile.edits.find(edit => edit.kind === 'proxy-env');
+      assert(proxyEdit, 'Missing proxy edit in desktop profile');
+      const original = replaceOnce(state.source, profile.proxyOnly.after, proxyEdit.before);
+      assert.equal(hash(original), profile.sha256, 'Restored proxy-only file hash differs');
+      return { original, appliedEdits: [proxyEdit], projectEdits: state.projectEdits };
+    }
     const legacyEdits = profile.edits.filter(edit => !edit.kind?.startsWith('startup-'));
     for (const edits of [profile.edits, legacyEdits, selectEdits(profile, 'model-experience')].filter(edits => edits.length)) {
       let original = state.source;
