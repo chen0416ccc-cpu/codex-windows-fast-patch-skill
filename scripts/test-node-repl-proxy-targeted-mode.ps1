@@ -3,7 +3,7 @@ $scriptPath=Join-Path $PSScriptRoot 'patch_codex_fast_mode_windows_msix.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($scriptPath,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Patch script parse failed.'}
-foreach($name in @('Assert-ComputerUseSurfaceOptions','Patch-ChromePluginWindowsRegistryParsing')){
+foreach($name in @('Assert-ComputerUseSurfaceOptions','Patch-ChromePluginWindowsRegistryParsing','Get-SplitProxyProfile')){
     $definition=$ast.Find({param($node)$node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     if(-not $definition){throw "Missing function: $name"}
     . ([scriptblock]::Create($definition.Extent.Text))
@@ -46,6 +46,25 @@ $script:proxyFixture = 'const hints=["NODE_REPL_NODE_MODULE_DIRS","NODE_REPL_TRU
 $script:sourceProxyPatcher = Join-Path $PSScriptRoot 'patch-node-repl-proxy-env.cjs'
 function Write-Log([string]$Message) {}
 function Get-RequiredCommand([string]$Name) { Get-Command $Name -ErrorAction Stop }
+function Get-FileHash($LiteralPath, $Algorithm, $ErrorAction) {
+    if (-not $case.split) { return @{Hash='legacy'} }
+    if ($Algorithm -ne 'SHA256') { throw 'Expected SHA256' }
+    $hash = switch (Split-Path -Leaf $LiteralPath) {
+        'webview.asar' { '6DBC1C26CDF43AB72D04519807F1935386AB509BDDED4FA2F56B72831CCD03EE' }
+        'ChatGPT.exe' {
+            if ($case.already) { '4C12A802DA4391873414E731B5798CCDDF6B77F3C1481D6AEC035E87F11D3D50' }
+            else { '8A058C401098C4C0300F2B9B35D43052038C39EDE51071517F78B16984F14624' }
+        }
+        'app.asar' {
+            if ($case.already -or $LiteralPath -ne $asar) { 'EA6ACE016247E7C9725C0965C6896BA0A1D943EBC72D069E6EE5CB3D87EB080B' }
+            else { '69C846B9720DB5BACFEC65E7A2E85171AC2B972BFEC9977C1FC5CCF693EC69F6' }
+        }
+        default { throw 'Unexpected hash target' }
+    }
+    if ($case.drift -eq (Split-Path -Leaf $LiteralPath) -or
+        ($case.drift -eq 'output' -and $LiteralPath -eq (Join-Path $dir 'app.asar'))) { $hash = 'drift' }
+    return @{Hash=$hash}
+}
 function Write-PatcherFiles([string]$Dir) { @{ ComputerUseSurface = 'surface-test-double' } }
 function Find-ComputerUseSurfaceTarget([string]$Dir) {
     if ($script:rejectSurface) { throw 'unsupported surface fixture' }
@@ -59,12 +78,12 @@ function Invoke-NodePatcher($Node, $Patcher, $Files) {
     if ((Split-Path -Leaf $Patcher) -eq 'repack-project-archive-asar.cjs') {
         if (-not $OnlyNodeReplProxyEnv -or $Files.Count -ne 4 -or $Files[3] -ne '--all' -or
             [IO.File]::ReadAllText($Files[0]) -ne 'original fixture' -or
-            -not (Test-Path -LiteralPath (Join-Path $Files[1] '.vite\build\proxy-0.js'))) {
+            -not (Test-Path -LiteralPath (Join-Path $Files[1] $entry))) {
             throw 'Unexpected preserving repack arguments'
         }
         $script:packCalls++
         [IO.File]::WriteAllText($Files[2], 'packed fixture')
-        $changed = @('.vite/build/proxy-0.js')
+        $changed = @($entry)
         if ($script:extraChange) { $changed += '.vite/build/unrelated.js' }
         return (@{changed=$changed;unpacked=1} | ConvertTo-Json -Compress)
     }
@@ -83,7 +102,7 @@ function Invoke-NpxAsar($Mode, $Source, $Destination) {
     New-Item -ItemType Directory -Force -Path $build | Out-Null
     [IO.File]::WriteAllText((Join-Path $build 'surface.js'), 'const surface = true;')
     for ($i = 0; $i -lt $script:proxyCount; $i++) {
-        $target = Join-Path $build "proxy-$i.js"
+        $target = if ($i -eq 0) { Join-Path $Destination $entry } else { Join-Path $build "proxy-$i.js" }
         [IO.File]::WriteAllText($target, $script:proxyFixture)
         if ($script:proxyAlready) {
             & node $script:sourceProxyPatcher $target | Out-Null
@@ -92,6 +111,15 @@ function Invoke-NpxAsar($Mode, $Source, $Destination) {
     }
 }
 $cases = @(
+    @{ name='split-change'; split=$true; count=1; packs=1 },
+    @{ name='split-dry-run'; split=$true; dry=$true; count=1; packs=1 },
+    @{ name='split-idempotent'; split=$true; already=$true; count=1; packs=0 },
+    @{ name='split-app'; split=$true; drift='app.asar'; packs=0; error='Unsupported split proxy' },
+    @{ name='split-webview'; split=$true; drift='webview.asar'; packs=0; error='webview or integrity host mismatch' },
+    @{ name='split-host'; split=$true; drift='ChatGPT.exe'; packs=0; error='webview or integrity host mismatch' },
+    @{ name='split-missing'; split=$true; drift='missing'; packs=0; error='Missing split proxy webview' },
+    @{ name='split-output'; split=$true; drift='output'; count=1; packs=1; error='output hash mismatch' },
+    @{ name='split-target'; split=$true; drift='target'; count=1; packs=0; error='Unexpected split proxy target' },
     @{ name='proxy-change'; combined=$false; already=$false; surface='already-patched'; dry=$false; count=1; packs=1 },
     @{ name='proxy-idempotent'; combined=$false; already=$true; surface='already-patched'; dry=$false; count=1; packs=0 },
     @{ name='proxy-dry-run'; combined=$false; already=$false; surface='patched'; dry=$true; count=1; packs=0 },
@@ -125,17 +153,21 @@ try {
         New-Item -ItemType Directory -Force -Path (Join-Path $app 'resources') | Out-Null
         $asar = Join-Path $app 'resources\app.asar'
         [IO.File]::WriteAllText($asar, 'original fixture')
+        $entry = if ($case.split -and $case.drift -ne 'target') { '.vite/build/early-bootstrap.js' } else { '.vite/build/proxy-0.js' }
+        $webview = Join-Path $app 'resources\webview.asar'
+        if ($case.split -and $case.drift -ne 'missing') { [IO.File]::WriteAllText($webview, 'webview fixture') }
         $failure = $null
         try { $changed = Invoke-PatchAppAsar $app $app $dir } catch { $failure = $_.Exception.Message }
         if ($case.error) {
             if ($failure -notlike "*$($case.error)*") { throw "Expected failure for $($case.name): $failure" }
         } else {
             if ($failure) { throw $failure }
-            if ($changed -ne ($case.packs -eq 1)) { throw "Wrong changed result: $($case.name)" }
+            if ($changed -ne ($case.packs -eq 1 -and -not $case.dry)) { throw "Wrong changed result: $($case.name)" }
             if ($script:surfaceCalls -ne [int]$case.combined) { throw "Wrong surface scope: $($case.name)" }
         }
         if ($script:packCalls -ne $case.packs) { throw "Wrong repack count: $($case.name)" }
-        $expected = if ($case.packs -and -not $case.error) { 'packed fixture' } else { 'original fixture' }
+        $expected = if ($case.packs -and -not $case.error -and -not $case.dry) { 'packed fixture' } else { 'original fixture' }
+        if ($case.split -and $case.drift -ne 'missing' -and [IO.File]::ReadAllText($webview) -ne 'webview fixture') { throw 'Webview changed' }
         if ([IO.File]::ReadAllText($asar) -ne $expected) { throw "Unexpected ASAR write: $($case.name)" }
     }
     Write-Output "PROXY_ORCHESTRATION_PASSED cases=$($cases.Count)"

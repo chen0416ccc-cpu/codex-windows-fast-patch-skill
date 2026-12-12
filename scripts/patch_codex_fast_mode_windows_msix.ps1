@@ -2720,6 +2720,31 @@ function Find-ComputerUseSurfaceTarget {
   return $candidates[0]
 }
 
+function Get-SplitProxyProfile {
+  param([string]$AppRoot)
+  # Desktop 26.1209.2770.0. Keep the webview out of the app-only extract.
+  # Pair each archive with its exact two-record integrity host, including on reruns.
+  $original = '69C846B9720DB5BACFEC65E7A2E85171AC2B972BFEC9977C1FC5CCF693EC69F6'
+  $patched = 'EA6ACE016247E7C9725C0965C6896BA0A1D943EBC72D069E6EE5CB3D87EB080B'
+  $webview = Join-Path $AppRoot 'resources\webview.asar'
+  $appHash = (Get-FileHash -LiteralPath (Join-Path $AppRoot 'resources\app.asar') -Algorithm SHA256 -ErrorAction Stop).Hash
+  if (-not (Test-Path -LiteralPath $webview -PathType Leaf)) {
+    if ($appHash -in @($original, $patched)) { Fail 'Missing split proxy webview archive' }
+    return $null
+  }
+  $expectedHost = switch ($appHash) {
+    $original { '8A058C401098C4C0300F2B9B35D43052038C39EDE51071517F78B16984F14624' }
+    $patched  { '4C12A802DA4391873414E731B5798CCDDF6B77F3C1481D6AEC035E87F11D3D50' }
+    default   { Fail 'Unsupported split proxy app archive' }
+  }
+  if ((Get-FileHash -LiteralPath $webview -Algorithm SHA256 -ErrorAction Stop).Hash -ne
+      '6DBC1C26CDF43AB72D04519807F1935386AB509BDDED4FA2F56B72831CCD03EE' -or
+      (Get-FileHash -LiteralPath (Join-Path $AppRoot 'ChatGPT.exe') -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHost) {
+    Fail 'Split proxy webview or integrity host mismatch'
+  }
+  return @{ OutputHash = $patched; AlreadyPatched = $appHash -eq $patched }
+}
+
 function Invoke-PatchAppAsar {
   param(
     [string]$WorkAppPath,
@@ -2742,13 +2767,16 @@ function Invoke-PatchAppAsar {
   }
   $nodePath = (Get-RequiredCommand 'node').Source
 
+  $splitProxy = if ($OnlyNodeReplProxyEnv) { Get-SplitProxyProfile $WorkAppPath }
   if (Test-Path -LiteralPath $extractDir) {
     Remove-DirectoryRobust -Path $extractDir -RequiredRoot $WorkDir
   }
   Write-Log 'extracting app.asar'
   Invoke-NpxAsar 'extract' $asarPath $extractDir
   $webviewAsarPath = Join-Path $WorkAppPath 'resources\webview.asar'
-  if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+  if ($splitProxy) {
+    Write-Log 'Pinned split proxy profile 26.1209.2770.0; preserving webview.asar verbatim'
+  } elseif (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
     $splitExtract = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('extract', $webviewAsarPath, $extractDir)
     Write-Log "Split webview ASAR extraction: $splitExtract"
     $splitModelAsset = @('400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js') |
@@ -2811,7 +2839,11 @@ function Invoke-PatchAppAsar {
     & $nodePath --check $proxyTarget
     if ($LASTEXITCODE -ne 0) { Fail 'Node REPL proxy environment asset failed node --check' }
     Write-Log 'Node REPL proxy environment asset syntax check passed'
-    if ($DryRun -and -not $OnlyComputerUseSurfaceAndProxyEnv) {
+    if ($splitProxy -and ($proxyTargets[0].Name -cne 'early-bootstrap.js' -or
+        $splitProxy.AlreadyPatched -ne ($proxyResult -eq 'already-patched'))) {
+      Fail 'Unexpected split proxy target or patch state'
+    }
+    if ($DryRun -and -not $OnlyComputerUseSurfaceAndProxyEnv -and -not $splitProxy) {
       Write-Log 'dry run: proxy environment target validation completed; no package was changed'
       return $false
     }
@@ -2824,6 +2856,13 @@ function Invoke-PatchAppAsar {
         Fail "proxy-only ASAR must change exactly $expectedEntry"
       }
       Write-Log "proxy-only ASAR preserved layout: changed=$expectedEntry unpacked=$($layout.unpacked)"
+      if ($splitProxy -and (Get-FileHash -LiteralPath $newAsarPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $splitProxy.OutputHash) {
+        Fail 'Split proxy output hash mismatch'
+      }
+      if ($DryRun) {
+        Write-Log 'dry run: pinned split proxy output verified in scratch space; package copy unchanged'
+        return $false
+      }
       Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
       return $true
     }
