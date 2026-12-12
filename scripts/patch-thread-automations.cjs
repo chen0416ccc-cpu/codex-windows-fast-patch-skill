@@ -29,6 +29,13 @@ profiles.push({
   native: true,
   witnesses: profiles.find(profile => profile.native).witnesses,
 });
+profiles.push({
+  version: '26.1209.2770.0',
+  file: '.vite/build/early-bootstrap-868-c7d409e86af173dd.js',
+  sha256: '97996c3266867ae37d90c5e6f63f942b850f3e129dae491ea32f582c433698bd',
+  native: true,
+  witnesses: profiles.find(profile => profile.native).witnesses,
+});
 const before = '- Do not create an automation to track a specific job or task through a milestone, failure, or completion. If the user asks you to watch a run or task to completion, keep checking in the current task and follow through when the requested condition is met.';
 const after = '- When the user explicitly asks for scheduled or recurring follow-ups on a specific job or task, use a heartbeat automation attached to the current chat through the Automations tool. Include the requested cadence and stop condition in its prompt, and pause or delete it when that condition is met. Use a standalone cron automation only when the user explicitly asks for independent runs. For an ordinary request to watch a run to completion without scheduled follow-ups, keep checking in the current task.';
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -43,6 +50,7 @@ function transform(source, profile) {
     require('./project-26112312889-profiles.json')[0].edits,
     require('./project-2612015006-profiles.json')[0].edits,
     require('./project-2612092433-profiles.json')[0].edits,
+    require('./project-2612092770-profiles.json')[0].edits,
   ];
   for (const overlays of [[], ...projectEdits]) {
     try {

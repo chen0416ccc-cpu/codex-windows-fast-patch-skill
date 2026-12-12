@@ -243,8 +243,14 @@ const desktop2612015006Projects = require('./project-2612015006-profiles.json');
 profiles.push(...desktop2612015006Projects);
 const desktop2612092433Projects = require('./project-2612092433-profiles.json');
 profiles.push(...desktop2612092433Projects);
+const desktop2612092770Projects = require('./project-2612092770-profiles.json');
+profiles.push(...desktop2612092770Projects);
 
 function selectProfiles(hasFile) {
+  if (desktop2612092770Projects.slice(0, 2).some(profile => hasFile(relativePath(profile)))) {
+    if (!desktop2612092770Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
+    return desktop2612092770Projects;
+  }
   if (desktop2612092433Projects.slice(0, 2).some(profile => hasFile(relativePath(profile)))) {
     if (!desktop2612092433Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
     return desktop2612092433Projects;
@@ -299,6 +305,7 @@ function transform(source, profile) {
     candidates.push(...require('./desktop-26112312889-profiles.json').files);
     candidates.push(...require('./desktop-2612015006-profiles.json').files);
     candidates.push(...require('./desktop-2612092433-profiles.json').files);
+    candidates.push(...require('./desktop-2612092770-profiles.json').files);
     const desktop = candidates.find(entry => entry.file === relativePath(profile) && profile.sha256.includes(entry.sha256));
     if (desktop) {
       for (const edits of [desktop.edits, desktop.edits.filter(edit => !edit.kind?.startsWith('startup-'))]) {
