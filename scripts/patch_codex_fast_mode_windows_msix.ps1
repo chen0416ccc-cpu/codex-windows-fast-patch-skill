@@ -2722,27 +2722,41 @@ function Find-ComputerUseSurfaceTarget {
 
 function Get-SplitProxyProfile {
   param([string]$AppRoot)
-  # Desktop 26.1209.2770.0. Keep the webview out of the app-only extract.
-  # Pair each archive with its exact two-record integrity host, including on reruns.
-  $original = '69C846B9720DB5BACFEC65E7A2E85171AC2B972BFEC9977C1FC5CCF693EC69F6'
-  $patched = 'EA6ACE016247E7C9725C0965C6896BA0A1D943EBC72D069E6EE5CB3D87EB080B'
+  # Select the whole tuple by app hash. Never mix webviews or launchers across builds.
+  $profiles = @(
+    @{
+      Version = '26.1209.2770.0'
+      Original = '69C846B9720DB5BACFEC65E7A2E85171AC2B972BFEC9977C1FC5CCF693EC69F6'
+      Patched = 'EA6ACE016247E7C9725C0965C6896BA0A1D943EBC72D069E6EE5CB3D87EB080B'
+      OriginalHost = '8A058C401098C4C0300F2B9B35D43052038C39EDE51071517F78B16984F14624'
+      PatchedHost = '4C12A802DA4391873414E731B5798CCDDF6B77F3C1481D6AEC035E87F11D3D50'
+      Webview = '6DBC1C26CDF43AB72D04519807F1935386AB509BDDED4FA2F56B72831CCD03EE'
+    }
+    @{
+      Version = '26.1209.5187.0'
+      Original = '36ACCA2D6950AB55FDD3BC3ECE373D034CC931FB5EC219C0E454A41A9D9A1C27'
+      Patched = 'B0C32F5BF12C7A30A4C5B182A7997078EEEADA891672D2443499502F4AF4328B'
+      OriginalHost = 'ADA453372CA46D25FB296970B793FD2D0B76870C1CFC7591A208161858171B55'
+      PatchedHost = '0432A30CA400C0F2CCF62CEDB0F7464D04F77784971151295446DE05071A0B4E'
+      Webview = '89BEE22FAC860B7A7787EFC288BFEC858D3CAF77169564DD3026C7862768825D'
+    }
+  )
   $webview = Join-Path $AppRoot 'resources\webview.asar'
   $appHash = (Get-FileHash -LiteralPath (Join-Path $AppRoot 'resources\app.asar') -Algorithm SHA256 -ErrorAction Stop).Hash
+  $matched = @($profiles | Where-Object { $appHash -in @($_.Original, $_.Patched) })
   if (-not (Test-Path -LiteralPath $webview -PathType Leaf)) {
-    if ($appHash -in @($original, $patched)) { Fail 'Missing split proxy webview archive' }
+    if ($matched.Count) { Fail 'Missing split proxy webview archive' }
     return $null
   }
-  $expectedHost = switch ($appHash) {
-    $original { '8A058C401098C4C0300F2B9B35D43052038C39EDE51071517F78B16984F14624' }
-    $patched  { '4C12A802DA4391873414E731B5798CCDDF6B77F3C1481D6AEC035E87F11D3D50' }
-    default   { Fail 'Unsupported split proxy app archive' }
-  }
-  if ((Get-FileHash -LiteralPath $webview -Algorithm SHA256 -ErrorAction Stop).Hash -ne
-      '6DBC1C26CDF43AB72D04519807F1935386AB509BDDED4FA2F56B72831CCD03EE' -or
+  if ($matched.Count -ne 1) { Fail 'Unsupported split proxy app archive' }
+  $profile = $matched[0]
+  $already = $appHash -eq $profile.Patched
+  $expectedHost = if ($already) { $profile.PatchedHost } else { $profile.OriginalHost }
+  if ((Get-FileHash -LiteralPath $webview -Algorithm SHA256 -ErrorAction Stop).Hash -ne $profile.Webview -or
       (Get-FileHash -LiteralPath (Join-Path $AppRoot 'ChatGPT.exe') -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHost) {
     Fail 'Split proxy webview or integrity host mismatch'
   }
-  return @{ OutputHash = $patched; AlreadyPatched = $appHash -eq $patched }
+  return @{ Version = $profile.Version; OutputHash = $profile.Patched; AlreadyPatched = $already }
 }
 
 function Invoke-PatchAppAsar {
@@ -2775,7 +2789,7 @@ function Invoke-PatchAppAsar {
   Invoke-NpxAsar 'extract' $asarPath $extractDir
   $webviewAsarPath = Join-Path $WorkAppPath 'resources\webview.asar'
   if ($splitProxy) {
-    Write-Log 'Pinned split proxy profile 26.1209.2770.0; preserving webview.asar verbatim'
+    Write-Log "Pinned split proxy profile $($splitProxy.Version); preserving webview.asar verbatim"
   } elseif (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
     $splitExtract = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('extract', $webviewAsarPath, $extractDir)
     Write-Log "Split webview ASAR extraction: $splitExtract"
