@@ -12,9 +12,10 @@ const desktop = require('./patch-desktop-261029.cjs');
 const {patchSource: patchProxySource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the original extracted Desktop 26.1209.2770 ASAR');
+assert(root, 'Pass the original extracted Desktop 26.1209.2770 or 26.1209.5187 ASAR');
 const manifest = desktop.resolveManifest(rel => fs.existsSync(path.join(root, rel)));
-assert.equal(manifest.version, '26.1209.2770.0');
+assert(['26.1209.2770.0', '26.1209.5187.0'].includes(manifest.version));
+const logger = manifest.version === '26.1209.5187.0' ? 'eqs' : 'eqr';
 assert.equal(manifest.files.length, 22);
 const models = ['fixture-model'];
 const originals = new Map([...manifest.files, ...manifest.native].map(p =>
@@ -144,6 +145,17 @@ async function main() {
           assert.equal(value.includeUltraReasoningEffort, custom || gate);
         }
       }
+      if (manifest.version === '26.1209.5187.0' && ['browser-in-app', 'browser-external', 'computer-use'].includes(edit.kind)) {
+        for (const [pending, allowed, expected] of [[true, false, 'loading'], [false, false, 'config-requirement-disabled'],
+          [false, true, 'available']]) {
+          const context = {
+            'browser-in-app': {I: true, k: pending, D: allowed, x: false},
+            'browser-external': {C: true, O: pending, R: allowed, N: false, I: 'electron'},
+            'computer-use': {T: true, L: pending, C: false, U: allowed, S: 'windows'},
+          };
+          assert.equal(evaluate(edit.after, context[edit.kind]), expected);
+        }
+      }
       if (edit.kind === 'startup-sdk-budget') {
         for (const platform of ['Win32', 'MacIntel']) {
           let options, loading = true;
@@ -160,13 +172,15 @@ async function main() {
         assert.equal(reads, 1);
       }
       if (edit.kind === 'startup-renderer-diagnostics') {
+        assert(source.includes(logger + '=(0,tk.vB9)("window-manager")') ||
+          source.includes(logger + '().warning("Failed to reload crashed window"'));
         const start = patched.source.indexOf('installWebContentsDiagnostics(e,t){');
         const end = patched.source.indexOf('maybeRecoverFromRendererCrash(e,t){', start);
         for (const [reason, quitting, logged, fatal] of [['crashed', false, 1, 1], ['oom', false, 1, 1],
           ['killed', false, 1, 0], ['clean-exit', false, 0, 0], ['crashed', true, 0, 0]]) {
           const logs = [], fatals = [], messages = [], contents = new EventEmitter(); contents.id = 2;
           const manager = evaluate('({' + patched.source.slice(start, end) + '})', {
-            eqr: () => ({warning: (...args) => logs.push(args)}), ck: value => value});
+            [logger]: () => ({warning: (...args) => logs.push(args)}), ck: value => value});
           Object.assign(manager, {options: {errorReporter: {reportFatal: value => fatals.push(value)}},
             isAppQuitting: quitting, appBadgeCounts: new Map(), rendererRecoveryAttempts: new Set(),
             readyWebContentsIds: new Set([2]), maybeRecoverFromRendererCrash: () => true,
