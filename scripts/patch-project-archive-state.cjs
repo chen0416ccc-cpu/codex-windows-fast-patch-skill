@@ -241,6 +241,8 @@ const desktop26112312889Projects = require('./project-26112312889-profiles.json'
 profiles.push(...desktop26112312889Projects);
 const desktop2612015006Projects = require('./project-2612015006-profiles.json');
 profiles.push(...desktop2612015006Projects);
+const desktop2612095187Projects = require('./project-2612095187-profiles.json');
+profiles.push(...desktop2612095187Projects);
 const desktop2612122500Projects = require('./project-2612122500-profiles.json');
 profiles.push(...desktop2612122500Projects);
 
@@ -248,6 +250,10 @@ function selectProfiles(hasFile) {
   if (desktop2612122500Projects.slice(0, 2).some(profile => hasFile(relativePath(profile)))) {
     if (!desktop2612122500Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
     return desktop2612122500Projects;
+  }
+  if (desktop2612095187Projects.slice(0, 2).some(profile => hasFile(relativePath(profile)))) {
+    if (!desktop2612095187Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
+    return desktop2612095187Projects;
   }
   if (desktop2612015006Projects.slice(0, 2).some(profile => hasFile(relativePath(profile)))) {
     if (!desktop2612015006Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
@@ -298,6 +304,7 @@ function transform(source, profile) {
     candidates.push(...require('./desktop-2611034239-profiles.json').files, ...require('./desktop-2611037773-profiles.json').files, ...require('./desktop-2611066628-profiles.json').files);
     candidates.push(...require('./desktop-26112312889-profiles.json').files);
     candidates.push(...require('./desktop-2612015006-profiles.json').files);
+    candidates.push(...require('./desktop-2612095187-profiles.json').files);
     candidates.push(...require('./desktop-2612122500-profiles.json').files);
     const desktop = candidates.find(entry => entry.file === relativePath(profile) && profile.sha256.includes(entry.sha256));
     if (desktop) {

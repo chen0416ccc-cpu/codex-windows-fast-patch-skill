@@ -29,6 +29,13 @@ profiles.push({
   native: true,
   witnesses: profiles.find(profile => profile.native).witnesses,
 });
+profiles.push({
+  version: '26.1209.5187.0',
+  file: '.vite/build/early-bootstrap-868-5a8e7e8421f5d280.js',
+  sha256: '2f6885c5b5faab19b877632af4d464954720c17300d7f31f7f7706dc76366c0f',
+  native: true,
+  witnesses: profiles.find(profile => profile.native).witnesses,
+});
 // This build moved the native instructions into the shared Desktop host.
 const layout2500 = require('./desktop-2612122500-profiles.json');
 const sharedHost = layout2500.files.find(p => p.edits.some(e => e.kind === 'bundled-deep-research'));
@@ -59,6 +66,7 @@ function transform(source, profile) {
   const projectEdits = [
     require('./project-26112312889-profiles.json')[0].edits,
     require('./project-2612015006-profiles.json')[0].edits,
+    require('./project-2612095187-profiles.json')[0].edits,
   ];
   for (const overlays of [[], ...projectEdits]) {
     try {
