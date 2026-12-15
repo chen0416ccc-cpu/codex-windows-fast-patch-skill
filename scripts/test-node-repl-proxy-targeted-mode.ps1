@@ -46,25 +46,42 @@ $script:proxyFixture = 'const hints=["NODE_REPL_NODE_MODULE_DIRS","NODE_REPL_TRU
 $script:sourceProxyPatcher = Join-Path $PSScriptRoot 'patch-node-repl-proxy-env.cjs'
 function Write-Log([string]$Message) {}
 function Get-RequiredCommand([string]$Name) { Get-Command $Name -ErrorAction Stop }
+$script:splitFixtures = @{
+    5187 = @{
+        Original = '36ACCA2D6950AB55FDD3BC3ECE373D034CC931FB5EC219C0E454A41A9D9A1C27'
+        Patched = 'B0C32F5BF12C7A30A4C5B182A7997078EEEADA891672D2443499502F4AF4328B'
+        OriginalHost = 'ADA453372CA46D25FB296970B793FD2D0B76870C1CFC7591A208161858171B55'
+        PatchedHost = '0432A30CA400C0F2CCF62CEDB0F7464D04F77784971151295446DE05071A0B4E'
+        Webview = '89BEE22FAC860B7A7787EFC288BFEC858D3CAF77169564DD3026C7862768825D'
+    }
+    2500 = @{
+        Original = '1624E6648E2C1101286BB260797BCF1C6F7253DA3313234D5B221474B0E01608'
+        Patched = '860AD337A2A92B767FE460A3771A1FBB7245A5765954C5EDCB000D257CB535B2'
+        OriginalHost = '03813C47C06889AD011D1F388A33DC16AA9B1013230A440CBA0F3258E1575BD9'
+        PatchedHost = '98B5B115C8D039525B055595DC94E2F8B7D6DBCA255A2BFF82A017F91CCD2A1E'
+        Webview = '825A89CDFADFCFF02B55AFCB20C02E34811DF5FAE83BCD4024F3335B729C9B13'
+    }
+}
 function Get-FileHash($LiteralPath, $Algorithm, $ErrorAction) {
     if (-not $case.split) { return @{Hash='legacy'} }
     if ($Algorithm -ne 'SHA256') { throw 'Expected SHA256' }
-    if ($case.build -eq 5187) {
+    if ($case.build -and $script:splitFixtures.ContainsKey($case.build)) {
+        $fixture = $script:splitFixtures[$case.build]
         $file = Split-Path -Leaf $LiteralPath
         if ($file -eq 'webview.asar' -and $case.drift -ne 'mixed-webview') {
-            return @{Hash='89BEE22FAC860B7A7787EFC288BFEC858D3CAF77169564DD3026C7862768825D'}
+            return @{Hash=$fixture.Webview}
         }
         if ($file -eq 'ChatGPT.exe' -and $case.drift -ne 'mixed-host') {
             if ($case.already -or $case.drift -eq 'wrong-state') {
-                return @{Hash='0432A30CA400C0F2CCF62CEDB0F7464D04F77784971151295446DE05071A0B4E'}
+                return @{Hash=$fixture.PatchedHost}
             }
-            return @{Hash='ADA453372CA46D25FB296970B793FD2D0B76870C1CFC7591A208161858171B55'}
+            return @{Hash=$fixture.OriginalHost}
         }
         if ($file -eq 'app.asar' -and ($LiteralPath -eq $asar -or $case.drift -ne 'mixed-output')) {
             if ($case.already -or $LiteralPath -ne $asar) {
-                return @{Hash='B0C32F5BF12C7A30A4C5B182A7997078EEEADA891672D2443499502F4AF4328B'}
+                return @{Hash=$fixture.Patched}
             }
-            return @{Hash='36ACCA2D6950AB55FDD3BC3ECE373D034CC931FB5EC219C0E454A41A9D9A1C27'}
+            return @{Hash=$fixture.Original}
         }
         # Mixed fixtures deliberately supply the corresponding 2770 file below.
     }
@@ -130,14 +147,16 @@ function Invoke-NpxAsar($Mode, $Source, $Destination) {
     }
 }
 $cases = @(
-    @{ name='5187-change'; build=5187; split=$true; count=1; packs=1 },
-    @{ name='5187-dry-run'; build=5187; split=$true; dry=$true; count=1; packs=1 },
-    @{ name='5187-idempotent'; build=5187; split=$true; already=$true; count=1; packs=0 },
-    @{ name='5187-mixed-webview'; build=5187; split=$true; drift='mixed-webview'; packs=0; error='webview or integrity host mismatch' },
-    @{ name='5187-mixed-host'; build=5187; split=$true; already=$true; drift='mixed-host'; packs=0; error='webview or integrity host mismatch' },
-    @{ name='5187-wrong-state'; build=5187; split=$true; drift='wrong-state'; packs=0; error='webview or integrity host mismatch' },
-    @{ name='5187-missing'; build=5187; split=$true; drift='missing'; packs=0; error='Missing split proxy webview' },
-    @{ name='5187-mixed-output'; build=5187; split=$true; drift='mixed-output'; count=1; packs=1; error='output hash mismatch' },
+    foreach ($build in $script:splitFixtures.Keys) {
+        @{ name="$build-change"; build=$build; split=$true; count=1; packs=1 }
+        @{ name="$build-dry-run"; build=$build; split=$true; dry=$true; count=1; packs=1 }
+        @{ name="$build-idempotent"; build=$build; split=$true; already=$true; count=1; packs=0 }
+        @{ name="$build-mixed-webview"; build=$build; split=$true; drift='mixed-webview'; packs=0; error='webview or integrity host mismatch' }
+        @{ name="$build-mixed-host"; build=$build; split=$true; already=$true; drift='mixed-host'; packs=0; error='webview or integrity host mismatch' }
+        @{ name="$build-wrong-state"; build=$build; split=$true; drift='wrong-state'; packs=0; error='webview or integrity host mismatch' }
+        @{ name="$build-missing"; build=$build; split=$true; drift='missing'; packs=0; error='Missing split proxy webview' }
+        @{ name="$build-mixed-output"; build=$build; split=$true; drift='mixed-output'; count=1; packs=1; error='output hash mismatch' }
+    }
     @{ name='split-change'; split=$true; count=1; packs=1 },
     @{ name='split-dry-run'; split=$true; dry=$true; count=1; packs=1 },
     @{ name='split-idempotent'; split=$true; already=$true; count=1; packs=0 },

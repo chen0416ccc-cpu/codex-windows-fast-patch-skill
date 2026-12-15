@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('26.1123.92249','26.1123.101703','26.1201.41126','26.1209.21633','26.1209.22210','26.1209.41427')][string]$PluginVersion = '26.1123.92249')
+param([ValidateSet('26.1123.92249','26.1123.101703','26.1201.41126','26.1209.21633','26.1209.22210','26.1209.41427','26.1212.21740')][string]$PluginVersion = '26.1123.92249')
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $errors = $null
@@ -30,6 +30,10 @@ if ($PluginVersion -eq '26.1209.22210') {
 if ($PluginVersion -eq '26.1209.41427') {
   $script:hostHash = 'C21F5E2D6F1DF81FAEBF6B226BCCAFC069F2928A32E4321E84130496DC902003'
   $script:installerHash = 'C2D49DC2F5691781672056EDB1AA7F56A3E1E96E624235708D0E235894FD55C1'
+}
+if ($PluginVersion -eq '26.1212.21740') {
+  $script:hostHash = 'D4BE687BEADF7D0212DFE77ED8AAAA6229F5812734B767AF56EAAEE361FA944E'
+  $script:installerHash = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
 }
 $servicePaths = @('C:\fixture\resources\plugins\openai-bundled\plugins\chrome\scripts\browser-service.mjs', 'C:\fixture\cache\scripts\browser-service.mjs')
 $script:missing = $servicePaths
