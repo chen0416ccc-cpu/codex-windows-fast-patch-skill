@@ -29,6 +29,13 @@ profiles.push({
   native: true,
   witnesses: profiles.find(profile => profile.native).witnesses,
 });
+// This build moved the native instructions into the shared Desktop host.
+const layout2500 = require('./desktop-2612122500-profiles.json');
+const sharedHost = layout2500.files.find(p => p.edits.some(e => e.kind === 'bundled-deep-research'));
+profiles.push({
+  version: layout2500.version, file: sharedHost.file, sha256: sharedHost.sha256,
+  native: true, witnesses: profiles.find(profile => profile.native).witnesses,
+});
 const before = '- Do not create an automation to track a specific job or task through a milestone, failure, or completion. If the user asks you to watch a run or task to completion, keep checking in the current task and follow through when the requested condition is met.';
 const after = '- When the user explicitly asks for scheduled or recurring follow-ups on a specific job or task, use a heartbeat automation attached to the current chat through the Automations tool. Include the requested cadence and stop condition in its prompt, and pause or delete it when that condition is met. Use a standalone cron automation only when the user explicitly asks for independent runs. For an ordinary request to watch a run to completion without scheduled follow-ups, keep checking in the current task.';
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
@@ -39,6 +46,16 @@ function replaceOnce(source, from, to) {
 }
 
 function transform(source, profile) {
+  if (!profile || profile.file === sharedHost.file) {
+    const native = profiles.find(p => p.file === sharedHost.file);
+    let original;
+    try { original = require('./patch-desktop-261029.cjs').restore(source, sharedHost); } catch {}
+    if (original) {
+      assert.equal(hash(original), (profile ?? native).sha256);
+      for (const witness of native.witnesses) assert(source.includes(witness), 'Missing native thread automation instruction');
+      return { original, source, status: 'already-open-native' };
+    }
+  }
   const projectEdits = [
     require('./project-26112312889-profiles.json')[0].edits,
     require('./project-2612015006-profiles.json')[0].edits,
