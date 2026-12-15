@@ -93,6 +93,11 @@ It is hash-pinned and not Windows-10-specific. Ordinary full repairs preserve
 the shipped instructions; a scheduling request alone does not authorize client
 repackaging or installation. It does not repair the scheduler or create a task.
 
+For scheduled heartbeats that finish with no agent message or tool call,
+see [retrying an empty heartbeat](references/empty-heartbeat.md). This
+optional Stop hook checks the current turn and live automation before one
+continuation. It is independent of the instruction patch and MSIX installer.
+
 For `failed to spawn code-mode host` or an older CLI selected after Desktop restart, read [executor runtime repair](references/executor-runtime-repair.md). Use the targeted local repair and verify actual post-restart tool execution before declaring recovery.
 
 For recurring update regressions, prefer the repository's
