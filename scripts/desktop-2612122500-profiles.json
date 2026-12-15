@@ -278,5 +278,36 @@
         "u=d&&t.computerUse&&l.computerUseEnabled&&(\"win32\"===o.platform||\"darwin\"===o.platform&&null!=l.paths.serviceAppPath)"
       ]
     }
+  ],
+  "variants": [
+    {
+      "version": "26.1212.4238.0",
+      "files": {
+        "webview/assets/async/785732.4ce485c45f.js": {
+          "file": "webview/assets/async/785732.dc176e03e0.js",
+          "sha256": "a9133c352e30584a54584925547cdfc452a8087781507ca031b239601c6c0b3b"
+        },
+        "webview/assets/async/276681.cf506cebf2.js": {
+          "file": "webview/assets/async/832345.b060684981.js",
+          "sha256": "ad326413d18bdf6e54c6913aadc720fccc94d096633bef8ac2a6e4f60617ab64"
+        },
+        "webview/assets/async/355487.49568e6c2d.js": {
+          "file": "webview/assets/async/55359.86e5e26bd4.js",
+          "sha256": "d259afea90a218e1645effc9579e9d5b65e703003d467baf6b517161929c80f1"
+        },
+        "webview/assets/async/64255.fa20f50039.js": {
+          "file": "webview/assets/async/726518.6112c00bcf.js",
+          "sha256": "134c45b78c015815c38a71ce3bfe27a0c2c000a55cb7e1838584b8f3f956f79a"
+        },
+        "webview/assets/async/491653.7f7d81fc48.js": {
+          "file": "webview/assets/async/491653.99839891b5.js",
+          "sha256": "eca7654ebdfeacfcd391a1d290b33f86643ba48f1d4d5809c72d9a6e4cca6cfa"
+        },
+        "webview/assets/async/76875.5bbdb7c8fc.js": {
+          "file": "webview/assets/async/76875.6671f84ec3.js",
+          "sha256": "5ad42dbd06c398032ff390d8e2082cd5d864b182f58790860ddee58bccadceba"
+        }
+      }
+    }
   ]
 }

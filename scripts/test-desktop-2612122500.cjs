@@ -9,10 +9,10 @@ const heartbeat = require('./patch-thread-automations.cjs');
 const {patchSource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the extracted original 26.1212.2500.0 Desktop archives');
+assert(root, 'Pass the extracted original 26.1212.2500.0 or 26.1212.4238.0 Desktop archives');
 const models = ['fixture-model'];
 const plan = desktop.planFiles(root, models);
-assert.equal(plan.version, '26.1212.2500.0');
+assert(['26.1212.2500.0', '26.1212.4238.0'].includes(plan.version));
 assert.equal(plan.targets.length, 15);
 assert.equal(plan.native.length, 5);
 const layout = desktop.layouts().find(p => p.version === plan.version);
