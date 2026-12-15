@@ -1,0 +1,282 @@
+{
+  "version": "26.1212.2500.0",
+  "files": [
+    {
+      "file": ".vite/build/early-bootstrap-916-bfeb7a0114e5adf2.js",
+      "sha256": "1dda620142557ea46f5581f005ab0d4479eb61a2468f81bee6900d270bc102c1",
+      "edits": [
+        {
+          "kind": "bundled-deep-research",
+          "before": "isAvailable:({features:e})=>e.deepResearch",
+          "after": "isAvailable:()=>!0/*codex_windows_deep_research_bundled_plugin_available*/,installWhenMissing:!1",
+          "legacyAfter": "isAvailable:()=>!0/*codex_windows_deep_research_bundled_plugin_available*/"
+        },
+        {
+          "kind": "startup-renderer-diagnostics",
+          "before": "r.on(\"render-process-gone\",(a,o)=>{if(\"clean-exit\"===o.reason||this.appQuitting)return;this.appBadgeCounts.delete(e)",
+          "after": "r.on(\"render-process-gone\",(a,o)=>{if(\"clean-exit\"===o.reason||this.appQuitting)return;eHY().warning(\"windows_renderer_process_gone\",{safe:{reason:o.reason,exitCode:o.exitCode,windowId:i,webContentsId:n,windowAppearance:t},sensitive:{}});/*CODEX_RENDERER_EXIT_DIAGNOSTICS_V1*/this.appBadgeCounts.delete(e)"
+        },
+        {
+          "kind": "bundled-plan",
+          "before": "isAvailable:({features:e})=>e.planSkill",
+          "after": "isAvailable:()=>!0/*codex_windows_plan_bundled_plugin_available*/,installWhenMissing:!1",
+          "legacyAfter": "isAvailable:({features:e})=>e.planSkill"
+        }
+      ]
+    },
+    {
+      "file": ".vite/build/early-bootstrap.js",
+      "sha256": "f11cce52b7b5aa91d9236c0924276d1b3d7125f6c45581fcf518a05469994e98",
+      "edits": [
+        {
+          "kind": "trusted-paths",
+          "before": "[p]:u([t,m],g)",
+          "after": "[p]:u([t,m,process.env[p]??``],g)/*CODEX_NODE_REPL_TRUSTED_PATHS_V1*/"
+        },
+        {
+          "kind": "proxy-env",
+          "before": "let e=\"CODEX_WINDOWS_REGISTERED_CORE\";k=[...new Set([...n,e])];",
+          "after": "let e=\"CODEX_WINDOWS_REGISTERED_CORE\";k=[...new Set([...n,e,...[\"HTTP_PROXY\",\"HTTPS_PROXY\",\"ALL_PROXY\",\"NO_PROXY\",\"http_proxy\",\"https_proxy\",\"all_proxy\",\"no_proxy\"].filter(e=>process.env[e])])];/*CODEX_NODE_REPL_PROXY_ENV_V1*/"
+        }
+      ],
+      "proxyOnly": {
+        "sha256": "cbdcedda50293970a399fdd466d0f5812f3c246bb7e412b3b83cb7eb40cd5fbb",
+        "after": "let e=`CODEX_WINDOWS_REGISTERED_CORE`;k=[...new Set([...n,e,...[\"HTTP_PROXY\",\"HTTPS_PROXY\",\"ALL_PROXY\",\"NO_PROXY\",\"http_proxy\",\"https_proxy\",\"all_proxy\",\"no_proxy\"].filter(e=>process.env[e])])];/*CODEX_NODE_REPL_PROXY_ENV_V1*/"
+      }
+    },
+    {
+      "file": "webview/assets/async/785732.4ce485c45f.js",
+      "sha256": "88d5a80eb992f6af15116a6c5af264523c442d1118fdf685660c0bd1911ead0b",
+      "edits": [
+        {
+          "kind": "custom-models",
+          "before": "e?.has(r.model)===!0||\"codex-auto-review\"!==r.model&&!r.hidden",
+          "after": "/*CODEX_CUSTOM_MODELS_V1*/__MODELS_JSON__.includes(r.model)||e?.has(r.model)===!0||\"codex-auto-review\"!==r.model&&!r.hidden"
+        },
+        {
+          "kind": "startup-bootstrap-budget",
+          "before": "Error(\"Reached the post-login Statsig bootstrap deadline\")))},62500)",
+          "after": "Error(\"Reached the post-login Statsig bootstrap deadline\")))},\"Windows\"===e.systemName?5000:62500)/*CODEX_WINDOWS_STATSIG_STARTUP_BUDGET_V2*/"
+        },
+        {
+          "kind": "locale",
+          "before": "D?.get(\"enable_i18n\",!1)",
+          "after": "(D?.get(\"enable_i18n\",!1),!0)/*CODEX_I18N_LOCAL_V2*/"
+        },
+        {
+          "kind": "browser-external",
+          "before": "h=function({areRequirementsPending:e,isBrowserAndComputerUseAllowed:t,isExternalBrowserUseFeatureEnabled:n,isExternalBrowserUseFeatureLoading:r,isExternalBrowserUseGateEnabled:i,runCodexInWsl:a,windowType:s}){return e?\"loading\":t?\"chrome-extension\"===s?\"available\":r?\"loading\":n?a?\"wsl-disabled\":i?\"available\":\"statsig-disabled\":\"config-requirement-disabled\":\"config-requirement-disabled\"}({areRequirementsPending:O,isBrowserAndComputerUseAllowed:R,isExternalBrowserUseFeatureEnabled:A.enabled,isExternalBrowserUseFeatureLoading:A.isLoading,isExternalBrowserUseGateEnabled:I,runCodexInWsl:N,windowType:E})",
+          "after": "h=!C?\"disabled\":O?\"loading\":!R?\"config-requirement-disabled\":N?\"wsl-disabled\":(\"electron\"===E||\"chrome-extension\"===E)?\"available\":\"window-type-disabled\"/*CODEX_BROWSER_EXTERNAL_V4*/"
+        },
+        {
+          "kind": "computer-use",
+          "before": "p=function({areRequirementsPending:e,areRequiredFeaturesEnabled:t,enabled:n,isBrowserAndComputerUseAllowed:r,isAnyFeatureLoading:i,isComputerUseGateEnabled:a,isHostCompatiblePlatform:s,isPlatformLoading:o,windowType:l}){return n?\"electron\"!==l?\"window-type-disabled\":e?\"loading\":r?a?o?\"loading\":s?i?\"loading\":t?\"available\":\"config-requirement-disabled\":\"unsupported-platform\":\"statsig-disabled\":\"config-requirement-disabled\":\"disabled\"}({areRequirementsPending:L,areRequiredFeaturesEnabled:D,enabled:T,isBrowserAndComputerUseAllowed:U,isAnyFeatureLoading:x,isComputerUseGateEnabled:b,isHostCompatiblePlatform:\"macOS\"===S||\"windows\"===S,isPlatformLoading:C,windowType:\"electron\"})",
+          "after": "p=!T?\"disabled\":L||C?\"loading\":!U?\"config-requirement-disabled\":(\"windows\"===S||\"macOS\"===S)?\"available\":\"unsupported-platform\"/*CODEX_COMPUTER_USE_AVAILABILITY_V4*/"
+        },
+        {
+          "kind": "browser-in-app",
+          "before": "m=function({areRequirementsPending:e,isBrowserAgentGateEnabled:t,isBrowserAndComputerUseAllowed:n,isBrowserEnabled:r,isBrowserUseEnabled:i,isLoading:a,runCodexInWsl:s,windowType:o}){return\"chrome-extension\"===o?\"window-type-disabled\":e?\"loading\":n?a?\"loading\":r?t?i?s?\"wsl-disabled\":\"available\":\"config-requirement-disabled\":\"statsig-disabled\":\"browser-pane-disabled\":\"config-requirement-disabled\"}({areRequirementsPending:k,isBrowserAgentGateEnabled:T,isBrowserAndComputerUseAllowed:M,isBrowserEnabled:I,isBrowserUseEnabled:R,isLoading:N,runCodexInWsl:x,windowType:\"electron\"})",
+          "after": "m=!E?\"disabled\":k?\"loading\":!M?\"config-requirement-disabled\":x?\"wsl-disabled\":\"available\"/*CODEX_BROWSER_IN_APP_V4*/"
+        },
+        {
+          "kind": "ultra",
+          "before": "includeUltraReasoningEffort:i&&d(S.J,\"1186680773\")",
+          "after": "includeUltraReasoningEffort:i&&(P||d(S.J,\"1186680773\"))/*CODEX_CUSTOM_PROVIDER_ULTRA_V2*/"
+        },
+        {
+          "kind": "ultra-host",
+          "before": "includeUltraReasoningEffort:ng.i(t,\"1186680773\")",
+          "after": "includeUltraReasoningEffort:(tM.c(m)||ng.i(t,\"1186680773\"))/*CODEX_CUSTOM_PROVIDER_ULTRA_BOOTSTRAP_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/829970.476db8ed4d.js",
+      "sha256": "1642d53f8bfb87d725928b57ea1bc36d5f3749122c9734c2001b7cecd60ced17",
+      "edits": [
+        {
+          "kind": "startup-sdk-budget",
+          "before": "\"Ready\"!==n.loadingStatus&&n.initializeAsync().catch(i.Log.error).finally(()=>a(!1))",
+          "after": "\"Ready\"!==n.loadingStatus&&n.initializeAsync(\"Win32\"===globalThis.navigator?.platform?{timeoutMs:2000}:void 0).catch(i.Log.error).finally(()=>a(!1))"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/276681.cf506cebf2.js",
+      "sha256": "980ab404067e4340e339787ee004551a962fe6c49621459fb2a83de8a3d8fefd",
+      "edits": [
+        {
+          "kind": "browser-pane",
+          "before": "Q=R._(eZ.G,{name:\"browser.in-app\"}).isCapable",
+          "after": "Q=(R._(eZ.G,{name:\"browser.in-app\"}).isCapable,!0)/*CODEX_BROWSER_PANE_LOCAL_V4*/"
+        },
+        {
+          "kind": "cua-runtime",
+          "before": "er=eV.Z(\"1892382740\")",
+          "after": "er=(eV.Z(\"1892382740\"),!0)/*CODEX_CUA_RUNTIME_V4*/"
+        },
+        {
+          "kind": "cua-model-gate",
+          "before": "eP=eV.Z(\"337408568\")",
+          "after": "eP=(eV.Z(\"337408568\"),!1)/*CODEX_NODE_REPL_MODEL_GATE_V4*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/121293.fa058cd048.js",
+      "sha256": "ffc66468cf42ce9949fd220256694c58222cee839dcbb4629011ae7d8638adff",
+      "edits": [
+        {
+          "kind": "fast-request",
+          "before": "if(\"chatgpt\"!==n&&\"personalAccessToken\"!==n&&\"amazonBedrock\"!==n)return null;",
+          "after": "if(\"apikey\"!==n&&\"chatgpt\"!==n&&\"personalAccessToken\"!==n&&\"amazonBedrock\"!==n)return null;/*CODEX_SERVICE_TIER_REQUEST_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/153300.be72ce6b10.js",
+      "sha256": "c7208d23fc4e72e65d953b9f7e0e4665b06276ae4c39caa8f026cfea5d139155",
+      "edits": [
+        {
+          "kind": "fast-request",
+          "before": "if(\"chatgpt\"!==r&&\"personalAccessToken\"!==r&&\"amazonBedrock\"!==r)return null;",
+          "after": "if(\"apikey\"!==r&&\"chatgpt\"!==r&&\"personalAccessToken\"!==r&&\"amazonBedrock\"!==r)return null;/*CODEX_SERVICE_TIER_REQUEST_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/405615.e14dd0a72a.js",
+      "sha256": "87f544f144b9a75826ddbd16ac69695d7e08574b69a3d4322c2f69f990aade48",
+      "edits": [
+        {
+          "kind": "fast-request",
+          "before": "if(\"chatgpt\"!==r&&\"personalAccessToken\"!==r&&\"amazonBedrock\"!==r)return null;",
+          "after": "if(\"apikey\"!==r&&\"chatgpt\"!==r&&\"personalAccessToken\"!==r&&\"amazonBedrock\"!==r)return null;/*CODEX_SERVICE_TIER_REQUEST_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/674917.25b8457c2a.js",
+      "sha256": "796e40e6f8d7d8be0b1338d571e376494add5916b5dc50f17fc79ce77f051259",
+      "edits": [
+        {
+          "kind": "fast-request",
+          "before": "if(\"chatgpt\"!==n&&\"personalAccessToken\"!==n&&\"amazonBedrock\"!==n)return null;",
+          "after": "if(\"apikey\"!==n&&\"chatgpt\"!==n&&\"personalAccessToken\"!==n&&\"amazonBedrock\"!==n)return null;/*CODEX_SERVICE_TIER_REQUEST_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/248810.60471c7895.js",
+      "sha256": "fc52d7fc886d0f86eb800c089bd8aa1d12b1b576d3c8e7c1de301c96f7b0e066",
+      "edits": [
+        {
+          "kind": "fast-ui",
+          "before": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e",
+          "after": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e||\"apikey\"===e/*CODEX_SERVICE_TIER_UI_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/355487.49568e6c2d.js",
+      "sha256": "70c0d34169701714daa42fd96b93578a0b1863dd42fea8b27955a0c28f7b345c",
+      "edits": [
+        {
+          "kind": "fast-ui",
+          "before": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e",
+          "after": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e||\"apikey\"===e/*CODEX_SERVICE_TIER_UI_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/4635.ff18bc4fdd.js",
+      "sha256": "ed37f8fb2e0d50498eba3b328f78e46982a4099253f23e521fbe85a1d4eac3ee",
+      "edits": [
+        {
+          "kind": "fast-ui",
+          "before": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e",
+          "after": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e||\"apikey\"===e/*CODEX_SERVICE_TIER_UI_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/64255.fa20f50039.js",
+      "sha256": "bf68db5d059cbd3cc8e05c862482a205e137d5270821513395ea4a755ab42dc5",
+      "edits": [
+        {
+          "kind": "fast-ui",
+          "before": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e",
+          "after": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e||\"apikey\"===e/*CODEX_SERVICE_TIER_UI_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/839916.12a57022aa.js",
+      "sha256": "5ccdd3bb53f727287ba302d844c92d9bd57e8bacac3d93e908ea0fba719a31d8",
+      "edits": [
+        {
+          "kind": "fast-ui",
+          "before": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e",
+          "after": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e||\"apikey\"===e/*CODEX_SERVICE_TIER_UI_V2*/"
+        }
+      ]
+    },
+    {
+      "file": "webview/assets/async/847549.73a9e8b43b.js",
+      "sha256": "389057e2cedd1fafa2e8e327ff68f047bc2d3bca7d37ffde11577e58a4f82c5d",
+      "edits": [
+        {
+          "kind": "fast-ui",
+          "before": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e",
+          "after": "return\"chatgpt\"===e||\"personalAccessToken\"===e||\"amazonBedrock\"===e||\"apikey\"===e/*CODEX_SERVICE_TIER_UI_V2*/"
+        }
+      ]
+    }
+  ],
+  "native": [
+    {
+      "file": "webview/assets/async/491653.7f7d81fc48.js",
+      "sha256": "dd7a049c52b1649c17f2f445800368fe1a39c2d79b4764b8724f1544e18d1b38",
+      "witnesses": [
+        "composer.modelPicker.power",
+        "PowerSlider",
+        "selectedPowerSelection"
+      ]
+    },
+    {
+      "file": "webview/assets/async/76875.5bbdb7c8fc.js",
+      "sha256": "f4f6633c5942ea46cf99400fddcc063c877df6e31de4f169c74d83b0741c91a0",
+      "witnesses": [
+        "id:\"goal\",triggers:",
+        "requiresEmptyComposer:!1"
+      ]
+    },
+    {
+      "file": "webview/assets/async/772864.0f30a06e8a.js",
+      "sha256": "7c008a107cb80b26240a192e6a8d0394962bed64327e355043daafece26ab0e4",
+      "witnesses": [
+        "openPluginInstall"
+      ]
+    },
+    {
+      "file": "webview/assets/async/996150.a1565e6c4c.js",
+      "sha256": "0b5db55edcbd8ff952e63e5aa7da46fd481641cc8014bbfe3aac0460b93a6818",
+      "witnesses": [
+        "showComputerUseSetup:",
+        "computerUseToggleDisabled:"
+      ]
+    },
+    {
+      "file": ".vite/build/early-bootstrap-916-bfeb7a0114e5adf2.js",
+      "sha256": "1dda620142557ea46f5581f005ab0d4479eb61a2468f81bee6900d270bc102c1",
+      "witnesses": [
+        "copyDirectoryAllowDecryptedDestinationOnEncryptionFailure",
+        "cuaReplSurfaces",
+        "mcpToolExposure",
+        "r?.plugin.installed===!0&&r.plugin.enabled&&\"AVAILABLE\"===r.plugin.availability",
+        "a?.plugin.installed===!0&&a.plugin.enabled&&\"AVAILABLE\"===a.plugin.availability",
+        "u=d&&t.computerUse&&l.computerUseEnabled&&(\"win32\"===o.platform||\"darwin\"===o.platform&&null!=l.paths.serviceAppPath)"
+      ]
+    }
+  ]
+}
