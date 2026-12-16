@@ -21,9 +21,10 @@ if (profile.native) {
   assert.equal(firstResult.status, 'already-open-native');
   assert.equal(patched, original);
   const start = original.indexOf('["### Automations",');
-  const end = original.indexOf('].join("\\n")', start) + '].join("\\n")'.length;
-  assert(start >= 0 && end > start);
-  const promptText = vm.runInNewContext(original.slice(start, end), {p: false, c: false});
+  const join = /\]\.join\((?:"\\n"|`\n`)\)/.exec(original.slice(start));
+  assert(start >= 0 && join);
+  const end = start + join.index + join[0].length;
+  const promptText = vm.runInNewContext(original.slice(start, end), {p: false, c: false, e: false});
   assert.match(promptText, /scheduled check-ins on a specific job or task, set up the automation in the current chat by default/);
   assert.match(promptText, /monitor a job or task without requesting a schedule, keep checking in the current task without creating an automation/);
   assert.match(promptText, /Unless the user asks for periodic updates/);
