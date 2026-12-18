@@ -2512,6 +2512,7 @@ function Get-ChromeNativeHostLayout {
     '26.1212.21740' = 'D4BE687BEADF7D0212DFE77ED8AAAA6229F5812734B767AF56EAAEE361FA944E'
     '26.1212.32238' = '151AF5036DE4F9C229980FBEC985C32F96FA35ADE6DF9E37BBC4AD015315D86C'
     '26.1212.42035' = '5A7C921C411E7B8E4925A5729FAA5243CE0F6FB2B5C20925421A746D9D88FC67'
+    '26.1215.22330' = '207C8DC48A2DF4326C2B1E89C2DDB454397608F75FFE729DC351FC3732EE29DF'
   }
   $installerHashes = @{
     '26.1123.92249' = '12BF0600D5EFD75E168FF8E1FDCB435F57813BAAD46BB8AC22C11207A7384988'
@@ -2523,6 +2524,7 @@ function Get-ChromeNativeHostLayout {
     '26.1212.21740' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
     '26.1212.32238' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
     '26.1212.42035' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
+    '26.1215.22330' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
   }
   $version = Get-PluginVersion $packagedRoot
   if (-not $hostHashes.ContainsKey($version) -or
@@ -3634,7 +3636,8 @@ function Get-ChromeBrowserClientTrustMode {
 
   if (-not [string]::IsNullOrWhiteSpace($BrowserClientPath) -and
       (Test-FileContainsAsciiText $AppAsarPath 'NODE_REPL_TRUSTED_SERVICES') -and
-      (Test-FileContainsAsciiText $AppAsarPath 'browserServicePath') -and
+      ((Test-FileContainsAsciiText $AppAsarPath 'browserServicePath') -or
+       (Test-FileContainsAsciiText $AppAsarPath '/scripts/browser-service.mjs')) -and
       (Test-FileContainsAsciiText $BrowserClientPath 'Browser use requires a trusted Node REPL browser service') -and
       (Test-FileContainsAsciiText $BrowserClientPath 'setupBrowserRuntime')) {
     return 'node-repl-service'
