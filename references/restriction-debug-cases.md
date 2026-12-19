@@ -235,8 +235,8 @@ Symptoms:
 Checks:
 
 - Confirm the patch script logged `browser-use gate patch result` as `patched` or `already-patched`.
-- Inspect the newest Desktop log under `%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\Codex\Logs\<year>\<month>\<day>`. The Electron logger flushes on process exit, so the file for a session that is still running can be `0` bytes and hold no `browser_use_availability_resolved` line yet. Prefer the newest non-empty file, and when only the running session can answer the question, exit Codex Desktop once and re-read the file instead of concluding that the gate never resolved. Note that `~\.codex\logs_2.sqlite` is the Rust-side log and never contains these Electron events.
-- If the log says `reason=local-patched`, the Desktop availability gate is open; continue by checking the Chrome extension, native host manifest, and plugin cache.
+- Inspect the current Desktop log under `%LOCALAPPDATA%\Packages\OpenAI.Codex_2p2nqsd0c76g0\LocalCache\Local\Codex\Logs\<year>\<month>\<day>`. Electron may buffer events until exit. If the event is missing, report the log check as pending and use live browser checks where applicable. Recheck after the next normal or authorized exit. Avoid relying on an earlier session or the Rust-side `~\.codex\logs_2.sqlite`.
+- Match the event to the active package and process start. Use the [build-specific criteria](../SKILL.md#success-criteria). On `26.1215.4371`, confirm the installed browser assets and all three fields in the same event before accepting `reason=available`. A stale log, `available=false`, or an unrecognized reason needs investigation. Continue by checking the Chrome extension, native host manifest, and plugin cache.
 - If the log still says `statsig-disabled`, re-extract the ASAR and inspect targets for `featureName:\`browser_use_external\``, `featureName:\`browser_use\``, `browser-sidebar-availability-*.js`, `browser_use_availability_resolved`, and `.vite\build\main-*.js`.
 - In Codex 26.707.3748.0, inspect whether the sender object includes `findShortcuts` between `externalBrowserUseAllowed` and `computerUse`. The patcher must preserve that field instead of requiring those fields to be adjacent.
 - In Codex 26.818.2872.0, the sender and the Electron receiver both insert `browserExtensions` between `browserPane` and `externalBrowserUse`. The sender rewrite is value-only, so the new key survives into the patched text and the old adjacency-based patched-state literal stops matching: a second patch run on an already-patched install reports `browser-use-desktop-feature-sender-patch-target-not-found` even though the install is correct. Keep a bounded key slot on both sides of `browserPane` in the rewrite, the patched-state check, and the candidate-file detector. `scripts/test-desktop-feature-slot-patterns.ps1` pins the slot and no-slot shapes.
@@ -248,9 +248,9 @@ Checks:
 Action:
 
 - Reapply the MSIX patch when `browser_use_availability_resolved` is still `statsig-disabled`.
-- When the log is `local-patched` but browser setup fails before discovery, check the browser-client trusted hash before reinstalling an already healthy extension or native host.
+- When the gate is open but browser setup fails before discovery, check the browser-client trusted hash before reinstalling an already healthy extension or native host.
 - Validate with a real browser smoke test, not just plugin-list output. A minimal test opens a temporary tab at a task-relevant public HTTPS page, confirms its final URL, observed title and meaningful visible content through the extension backend, then closes the tab. See "Browser Smoke Target Changes or Fails Independently" for target failures and page changes.
-- Keep the distinction explicit: `local-patched` proves the Desktop gate is open; it does not prove Chrome native messaging or the extension backend is healthy.
+- Report Desktop availability and actual navigation separately. If navigation times out, check the same temporary tab for its final URL, title and meaningful page content before opening a duplicate. Record the timeout even if the page subsequently loads. A tab ID alone cannot establish success.
 
 ## Browser Client Lacks Privileged Node REPL Capabilities
 

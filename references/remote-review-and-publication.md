@@ -19,7 +19,11 @@ git -C "$SourceRoot" log --oneline --left-right HEAD...origin/main
 git -C "$SourceRoot" diff origin/main -- scripts references SKILL.md
 ```
 
-Set `$SourceRoot` to the actual persistent checkout. The example covers a direct clone of this project. If `origin` is a fork and a verified `upstream` exists, also fetch `upstream` and compare `upstream/main`. Missing tracking refs require explicit inspection; do not infer repository freshness from an absent ref or compare only the fork. Ordinary diagnosis with installed scripts does not itself require Git or network access. If remote review is unavailable, report that limit separately from local verification.
+Set `$SourceRoot` to the actual persistent checkout. The example covers a direct clone of this project. If `origin` is a fork and a verified `upstream` exists, also fetch `upstream` and compare `upstream/main`. Missing tracking refs require explicit inspection; do not infer repository freshness from an absent ref or compare only the fork. Attempt the startup check for ordinary diagnosis too. If offline work was requested or the check is unavailable, continue with applicable local checks and report that remote freshness is unverified.
+
+## Reviewing older features
+
+Compare the actual tasks people can complete on supported versions. Check defaults, required access, offline use and recovery when relevant. Keep useful capabilities that have no adequate replacement. If a newer path covers the same cases, report the tests and the migration path. A duplicate or rarely useful option may stay retired when its benefit no longer justifies its cost or risk. Explain any remaining loss and who is affected. Missing test coverage alone cannot establish that a feature is obsolete.
 
 ## Publish a human-requested contribution
 

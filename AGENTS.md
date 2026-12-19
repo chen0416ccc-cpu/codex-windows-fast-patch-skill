@@ -25,7 +25,7 @@ Apply this section only when a human explicitly asks an agent to prepare, submit
 
 Contributors propose changes and this project's maintainers decide acceptance. A request to contribute does not authorize merging PRs or changing the user's repair scope.
 
-When reviewing a PR, explain its user-visible changes and any maintainer edits separately. Compare old behavior, defaults and prerequisites against the proposed behavior, test affected legacy paths, and call out removed or narrowed functionality, remaining unknowns and the merge decision. Resolve unexpected regressions before merging.
+When reviewing a PR, explain its user-visible changes and any maintainer edits separately. Compare old behavior, defaults and prerequisites against the proposed behavior, test affected legacy paths, and call out removed or narrowed functionality, remaining unknowns and the merge decision. Use the [review criteria](references/remote-review-and-publication.md#reviewing-older-features) to distinguish an intentional retirement from a regression. Resolve unexpected regressions before merging.
 
 ## Safety Boundaries
 
