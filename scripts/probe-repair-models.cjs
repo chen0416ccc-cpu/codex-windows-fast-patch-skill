@@ -23,7 +23,7 @@ function summarizeModels(response) {
   };
 }
 
-async function probeModels(cliPath, timeoutMs = 20000) {
+async function withAppServer(cliPath, probe, timeoutMs = 20000) {
   if (typeof cliPath !== 'string' || !cliPath) throw new Error('A Codex CLI path is required');
   const child = spawn(cliPath, ['app-server', '--stdio'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let buffer = '', nextId = 0, terminalError, closed = false;
@@ -37,8 +37,9 @@ async function probeModels(cliPath, timeoutMs = 20000) {
   child.once('close', () => { closed = true; });
   child.on('exit', () => fail(new Error('Codex app-server exited before model/list completed')));
   child.stdin.on('error', fail);
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
-    buffer += chunk.toString('utf8');
+    buffer += chunk;
     if (buffer.length > 16 * 1024 * 1024) { fail(new Error('Codex probe output exceeded its limit')); child.kill(); return; }
     for (;;) {
       const boundary = buffer.indexOf('\n');
@@ -64,7 +65,7 @@ async function probeModels(cliPath, timeoutMs = 20000) {
   try {
     await request('initialize', { clientInfo: { name: 'post-update-readiness', version: '1.0' }, capabilities: { experimentalApi: true } });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'initialized', params: {} }) + '\n');
-    return summarizeModels(await request('model/list', { includeHidden: true, limit: 200 }));
+    return await probe(request);
   } finally {
     // Wait for release of Windows cwd/pipe handles before callers clean up a
     // probe fixture or dispatch another operation. Never wait indefinitely.
@@ -77,7 +78,12 @@ async function probeModels(cliPath, timeoutMs = 20000) {
   }
 }
 
-module.exports = { summarizeModels, probeModels };
+function probeModels(cliPath, timeoutMs) {
+  return withAppServer(cliPath, async request =>
+    summarizeModels(await request('model/list', { includeHidden: true, limit: 200 })), timeoutMs);
+}
+
+module.exports = { summarizeModels, probeModels, withAppServer };
 if (require.main === module) {
   probeModels(process.argv[2]).then(result => process.stdout.write(JSON.stringify(result)), error => {
     process.stderr.write(error.message); process.exitCode = 1;

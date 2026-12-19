@@ -8,7 +8,7 @@
 
 ## Before Editing
 
-- Before updating the skill or changing patch code, follow `SKILL.md` Self-Update Preflight and `references/remote-review-and-publication.md`: review the actual update source and reuse covered fixes. Do not require a fork for ordinary skill use. Publishing changes or preparing an upstream PR requires an explicit human contribution request; ordinary skill use or local repair does not grant it.
+- At skill startup and before changing patch code, follow `SKILL.md` Self-Update Preflight and `references/remote-review-and-publication.md`: review the actual update source and reuse covered fixes. Do not require a fork for ordinary skill use. Publishing changes or preparing an upstream PR requires an explicit human contribution request; ordinary skill use or local repair does not grant it.
 - Inspect the current branch, working tree, and remote before making changes.
 - Preserve user changes. Do not discard, overwrite, or reset uncommitted work unless the user explicitly asks for it.
 - Prefer a dedicated `codex/` branch for non-trivial work.
@@ -23,7 +23,9 @@ Apply this section only when a human explicitly asks an agent to prepare, submit
 - Do not turn a maintainer's local paths, proxy ports or one-off preferences into universal defaults. Keep environment-specific inputs configurable and distinguish optional workflows from ordinary repair.
 - Preserve user choices: repair defaults must not install/enable optional plugins or broaden unrelated features. Keep optional behavior opt-in, test changed boundaries, and report actual checks and remaining limits in the PR. An empty checks list or a clean merge is not CI acceptance.
 
-Contributors propose changes; this project's maintainers decide acceptance. A request to contribute does not authorize merging PRs or changing the user's repair scope.
+Contributors propose changes and this project's maintainers decide acceptance. A request to contribute does not authorize merging PRs or changing the user's repair scope.
+
+When reviewing a PR, explain its user-visible changes and any maintainer edits separately. Compare old behavior, defaults and prerequisites against the proposed behavior, test affected legacy paths, and call out removed or narrowed functionality, remaining unknowns and the merge decision. Resolve unexpected regressions before merging.
 
 ## Safety Boundaries
 

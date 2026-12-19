@@ -198,8 +198,11 @@ $fastWirePassed = Select-String -LiteralPath $state.transcriptPath -SimpleMatch 
   'fast verification: request wire service_tier=priority' -Quiet
 if (-not $fastWirePassed) { throw 'The repair transcript lacks a passing Fast request wire capture.' }
 
-$cliPath = Get-RegisteredCodexModelCli $package
-$modelList = Test-ModelListFastTiers -CliPath $cliPath
+$modelList = if ([string]$package.Version -match '^26\.(1212\.4238|1215\.4371)\.\d+$') {
+  Test-DesktopFastReplay -Package $package
+} else {
+  Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $package)
+}
 $evidenceBase = $StatePath + '.finalization'
 $strict = Invoke-StrictComputerUseVerification -EvidenceBase $evidenceBase
 $evidence = [ordered]@{

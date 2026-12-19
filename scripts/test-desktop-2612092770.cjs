@@ -15,7 +15,7 @@ const root = process.argv[2];
 assert(root, 'Pass the original extracted Desktop 26.1209.2770 or 26.1209.5187 ASAR');
 const manifest = desktop.resolveManifest(rel => fs.existsSync(path.join(root, rel)));
 assert(['26.1209.2770.0', '26.1209.5187.0'].includes(manifest.version));
-const logger = manifest.version === '26.1209.5187.0' ? 'eqs' : 'eqr';
+const logger = manifest.version === '26.1209.5187.0' ? 'eqs' : 'eqn';
 assert.equal(manifest.files.length, 22);
 const models = ['fixture-model'];
 const originals = new Map([...manifest.files, ...manifest.native].map(p =>
@@ -172,6 +172,15 @@ async function main() {
         assert.equal(reads, 1);
       }
       if (edit.kind === 'startup-renderer-diagnostics') {
+        if (manifest.version === '26.1209.2770.0') {
+          assert(source.includes('eqr=(0,tk.vB9)("graphics-prewarmer")'));
+          assert.equal(edit.legacyAfter.replace('eqr().warning', 'eqn().warning'), edit.after);
+          const previous = patched.source.replace(edit.after, edit.legacyAfter);
+          assert(previous.includes('eqr().warning("windows_renderer_process_gone"'));
+          assert.equal(desktop.restore(previous, profile), source);
+          assert.equal(desktop.transform(previous, profile, models).source, patched.source);
+          assert.throws(() => desktop.restore(previous + '\n// drift', profile), /Unsupported/);
+        }
         assert(source.includes(logger + '=(0,tk.vB9)("window-manager")') ||
           source.includes(logger + '().warning("Failed to reload crashed window"'));
         const start = patched.source.indexOf('installWebContentsDiagnostics(e,t){');

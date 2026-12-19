@@ -1,6 +1,10 @@
 # Remote review and publication
 
-## Before updating the skill or changing patch code
+## Before using or updating the skill
+
+Start each task with the self-update check in SKILL.md. A direct clone uses the project main branch. Only a clean checkout at the fetched commit counts as an exact match. Show the user both revisions and disclose local differences. Keep the files used by a running installer fixed. On a network failure continue applicable local work and report the unavailable comparison.
+
+Before accepting a PR or updating the installation, compare the old and new behavior, including defaults, supported versions, removed commands and changes to automatic actions. Check the diff from the integration base and retest older paths that share code. Report what the author changed, what you added, why the change is useful, which behavior narrowed and which checks remain unverified. Include the final commit and decision in the result.
 
 1. Inspect the installed skill path, `.skill-version` / `.skill-local-overlay` / `.skill-update-source.json` when present, source checkout branch, status and remote URLs. This project's URL is `https://github.com/chen0416ccc-cpu/codex-windows-fast-patch-skill.git`. A direct clone may use it as `origin`; an existing fork may use `upstream` for it. Do not create a fork, rewrite remotes or require a second remote for ordinary use. For a plain copy, check its recorded source/version and use a persistent source checkout when source comparison or code changes are needed. Back up its overlay before synchronizing files; keep unrelated or unreviewed local additions.
 2. Fetch the relevant configured main refs before changing patch code. For a fork, also compare this project's main through a verified upstream remote or read-only inspection of the project URL; an absent `upstream` must not be treated as evidence that the fork is current. Inspect recent commits, symmetric history and file diffs against the installed overlay. Record the full SHAs actually reviewed and the symptom/evidence each local increment addresses. Check existing upstream PRs for an effective fix.

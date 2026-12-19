@@ -40,6 +40,7 @@ profiles.push({
 const sharedHosts = [
   require('./desktop-2612122500-profiles.json'),
   require('./desktop-2612152850-profiles.json'),
+  require('./desktop-2612154371-profiles.json'),
 ].map(layout => {
   const host = layout.files.find(p => p.edits.some(e => e.kind === 'bundled-deep-research'));
   const entry = {
