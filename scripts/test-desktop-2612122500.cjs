@@ -114,9 +114,11 @@ async function main() {
       }
     }
   }
+  const replay = layout.version === '26.1212.4238.0' ?
+    await require('./test-desktop-fast-replay.cjs').checkReplay(plan, layout, root, models) : undefined;
   const localFast = layout.files.some(p => p.localFast) ?
     await require('./test-desktop-local-fast.cjs').checkLocalGates(layout.version, root) : undefined;
-  console.log(JSON.stringify({version: plan.version, localFast, files: plan.targets.length, native: plan.native.length,
+  console.log(JSON.stringify({version: plan.version, replay, localFast, files: plan.targets.length, native: plan.native.length,
     fastRequest: count('fast-request'), fastUi: count('fast-ui'), sharedHost: true}));
 }
 main().catch(error => { console.error(error.stack?.slice(-1600) ?? error.message); process.exitCode = 1; });

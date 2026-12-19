@@ -67,3 +67,34 @@ function Get-RegisteredCodexModelCli {
   if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'The registered Desktop CLI is missing.' }
   return $path
 }
+
+function Test-DesktopFastReplay {
+  param([Parameter(Mandatory=$true)]$Package, [string]$WebviewPath)
+  $build = ([version]$Package.Version).ToString(3)
+  switch ($build) {
+    '26.1212.4238' { $scriptName = 'verify-desktop-fast-4238.cjs'; $expected = 4 }
+    '26.1215.4371' { $scriptName = 'verify-desktop-fast-4371.cjs'; $expected = 7 }
+    default { throw 'Unsupported Desktop Fast replay version.' }
+  }
+  $cli = Get-RegisteredCodexModelCli $Package
+  if (-not $WebviewPath) { $WebviewPath = Join-Path (Split-Path -Parent $cli) 'webview.asar' }
+  $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) $scriptName
+  $node = Get-Command node.exe -ErrorAction Stop | Select-Object -First 1
+  $output = & $node.Source $scriptPath $WebviewPath --cli $cli
+  if ($LASTEXITCODE -ne 0) { throw 'Desktop Fast replay failed; model/list and CLI wire evidence alone are insufficient.' }
+  $result = ($output -join '') | ConvertFrom-Json -ErrorAction Stop
+  if ($result.replay -ne 'local-read-only' -or -not $result.model -or @($result.serviceTiers) -notcontains 'priority' -or
+      $result.desktopFast.ui -ne 6 -or $result.desktopFast.requests -ne $expected -or
+      $result.desktopFast.explicitFast -ne 'priority' -or $null -ne $result.desktopFast.standard -or
+      -not $result.desktopFast.PSObject.Properties['standard']) {
+    throw 'Incomplete Desktop Fast replay evidence.'
+  }
+  return $result
+}
+
+# Retain the original entry point for 4238-only repair handoffs.
+function Test-DesktopFastReplay4238 {
+  param([Parameter(Mandatory=$true)]$Package, [string]$WebviewPath)
+  if (([version]$Package.Version).ToString(3) -ne '26.1212.4238') { throw 'Expected Desktop 26.1212.4238.' }
+  Test-DesktopFastReplay -Package $Package -WebviewPath $WebviewPath
+}

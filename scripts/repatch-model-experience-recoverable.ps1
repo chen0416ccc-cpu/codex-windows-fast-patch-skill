@@ -679,7 +679,12 @@ function Start-AndValidateCodex {
   $process = Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -StableSeconds 4
   Write-Log "Codex process start verified: pid=$($process.Id) version=$($Package.Version) aumid=$appUserModelId"
   if ([version]$Package.Version -eq $PatchedVersion) {
-    $null = Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $Package)
+    if ([string]$Package.Version -match '^26\.(1212\.4238|1215\.4371)\.\d+$') {
+      $fast = Test-DesktopFastReplay -Package $Package
+      Write-Log "Installed Desktop Fast replay: model=$($fast.model) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
+    } else {
+      $null = Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $Package)
+    }
     Test-ComputerUseStrictVerification
   }
 }
@@ -840,6 +845,12 @@ try {
   }
   $patchedPayload = Test-MsixPayload -Path $patchedMsix
   Write-Log "patched package payload verified: version=$($patchedInfo.Version) files=$($patchedPayload.Files) blocks=$($patchedPayload.Blocks)"
+  if ($sourceVersion.ToString(3) -in @('26.1212.4238','26.1215.4371')) {
+    # Catch an incompatible provider or a resumed V2 build before closing Desktop.
+    $webview = Join-Path (Split-Path -Parent $stagedAsar) 'webview.asar'
+    $fast = Test-DesktopFastReplay -Package $package -WebviewPath $webview
+    Write-Log "Staged Desktop Fast replay: model=$($fast.model) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
+  }
 
   $recoveryRoot = Join-Path $resolvedOutputRoot 'recovery-package'
   if ($ResumePreparedBuild) {

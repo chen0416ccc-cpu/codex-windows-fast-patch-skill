@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('26.1123.92249','26.1123.101703','26.1201.41126','26.1209.21633','26.1209.22210','26.1209.41427','26.1212.21740','26.1212.32238','26.1212.42035','26.1215.22330')][string]$PluginVersion = '26.1123.92249')
+param([ValidateSet('26.1123.92249','26.1123.101703','26.1201.41126','26.1209.21633','26.1209.22210','26.1209.41427','26.1212.21740','26.1212.32238','26.1212.42035','26.1215.22330','26.1215.40051')][string]$PluginVersion = '26.1123.92249')
 $ErrorActionPreference = 'Stop'
 $tokens = $null
 $errors = $null
@@ -45,6 +45,10 @@ if ($PluginVersion -eq '26.1212.42035') {
 }
 if ($PluginVersion -eq '26.1215.22330') {
   $script:hostHash = '207C8DC48A2DF4326C2B1E89C2DDB454397608F75FFE729DC351FC3732EE29DF'
+  $script:installerHash = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
+}
+if ($PluginVersion -eq '26.1215.40051') {
+  $script:hostHash = '69B6CCCD2E226907AE52D7B74E0ACE9F1666B53290A7D56A9A904FEE3BAB107E'
   $script:installerHash = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
 }
 $servicePaths = @('C:\fixture\resources\plugins\openai-bundled\plugins\chrome\scripts\browser-service.mjs', 'C:\fixture\cache\scripts\browser-service.mjs')
