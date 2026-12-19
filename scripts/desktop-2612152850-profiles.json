@@ -125,6 +125,7 @@
     {
       "file": "webview/assets/async/106147.d5ad9aa263.js",
       "sha256": "4c5a9813f990736f6d6ecf06b2c90eb069ccf9961f31a99c670b23e00631ea7c",
+      "localFast": {"method":"n","config":"l","data":"s","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -136,6 +137,7 @@
     {
       "file": "webview/assets/async/337632.2a5728e556.js",
       "sha256": "82d2d50e9dee983731baaa3bf85cb86f3994879054aea4c165809cd2fd9e4126",
+      "localFast": {"method":"r","config":"a","data":"o","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -147,6 +149,7 @@
     {
       "file": "webview/assets/async/441753.629ec4dc96.js",
       "sha256": "da4b5837a8661c8aa25ba4961529defb2390e80bdc6dd7fedeae8c6cf91963d9",
+      "localFast": {"method":"n","config":"a","data":"l","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -158,6 +161,7 @@
     {
       "file": "webview/assets/async/454314.453af6ee1c.js",
       "sha256": "b61f0c87a1554f7399453d6a38811b870b42120c5650a96c58bbb7de4c502007",
+      "localFast": {"method":"n","config":"a","data":"l","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -169,6 +173,7 @@
     {
       "file": "webview/assets/async/632354.9d514a6da2.js",
       "sha256": "354b24bd84d97cb2a8fa3c020c31fdb979f61f6a407a5628fc2b45f736d3bbfa",
+      "localFast": {"method":"r","config":"i","data":"l","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -180,6 +185,7 @@
     {
       "file": "webview/assets/async/638729.cb05495158.js",
       "sha256": "53353949ec06ae18c956823c5813669f2b57fd4409bf5977b4f712cc9ca52bbd",
+      "localFast": {"method":"r","config":"i","data":"a","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -191,6 +197,7 @@
     {
       "file": "webview/assets/async/674917.edc57a379a.js",
       "sha256": "7b99d2d2304bcea774f1aaaf6e454a3974357e164a783413752ff7b1c4c1be46",
+      "localFast": {"method":"n","config":"a","data":"o","requirements":"kwco"},
       "edits": [
         {
           "kind": "fast-request",
@@ -202,6 +209,7 @@
     {
       "file": "webview/assets/async/248810.e59e00c793.js",
       "sha256": "5fe212ab55ed3dbc048ba58e11c7051667c939198832a932fd3d8d34f749bb88",
+      "localFast": {"host":"g","view":"p","gate":"v","loading":"S","data":"_","pending":"b","error":"w"},
       "edits": [
         {
           "kind": "fast-ui",
@@ -213,6 +221,7 @@
     {
       "file": "webview/assets/async/382214.ebe6d1dc35.js",
       "sha256": "bde98e3d91a3d499055a6415327db70f7b1c363fd3b839637af42dcf8960b74e",
+      "localFast": {"host":"m","view":"h","gate":"x","loading":"k","data":"b","pending":"y","error":"w"},
       "edits": [
         {
           "kind": "fast-ui",
@@ -224,6 +233,7 @@
     {
       "file": "webview/assets/async/4635.f6ca16e1f0.js",
       "sha256": "48b1abe587712c929424c8e66b89b60fb6d5369e6f26d97539ff02bafe2f140f",
+      "localFast": {"host":"m","view":"p","gate":"v","loading":"T","data":"w","pending":"E","error":"L"},
       "edits": [
         {
           "kind": "fast-ui",
@@ -235,6 +245,7 @@
     {
       "file": "webview/assets/async/733693.8e3c374f16.js",
       "sha256": "a867951c9c39368205a86db68f6085d2d9606f758b852e65b299c31bbca9f7d9",
+      "localFast": {"host":"m","view":"p","gate":"h","loading":"k","data":"b","pending":"w","error":"E"},
       "edits": [
         {
           "kind": "fast-ui",
@@ -246,6 +257,7 @@
     {
       "file": "webview/assets/async/80831.2e2d135cd8.js",
       "sha256": "9c3150858f66aa47bef06e45183b4c308e24b3fef924c08fba2caf81fdc20eaa",
+      "localFast": {"host":"m","view":"p","gate":"v","loading":"_","data":"E","pending":"w","error":"L"},
       "edits": [
         {
           "kind": "fast-ui",
@@ -257,6 +269,7 @@
     {
       "file": "webview/assets/async/956539.69331b5ca0.js",
       "sha256": "7e2b70eef6e1fe1634f857cbf2994b7ce6f0ec0c501cdb93aa5e45a05c4a6bda",
+      "localFast": {"host":"p","view":"m","gate":"h","loading":"T","data":"y","pending":"b","error":"P"},
       "edits": [
         {
           "kind": "fast-ui",

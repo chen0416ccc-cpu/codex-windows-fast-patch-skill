@@ -94,7 +94,7 @@ async function main() {
       assert.equal(desktop.transform(proxy, profile, models).source, target.source);
     }
     for (const {kind, after} of profile.edits) {
-      if (kind === 'fast-request') await checkRequest(target.source);
+      if (kind === 'fast-request') await checkRequest(profile.localFast ? target.input.replace(profile.edits[0].before, after) : target.source);
       if (kind === 'fast-ui') checkUi(target.source);
       if (kind === 'startup-renderer-diagnostics') checkSharedHost(target);
       if (kind === 'ultra' || kind === 'ultra-host') {
@@ -118,7 +118,9 @@ async function main() {
       }
     }
   }
-  console.log(JSON.stringify({version: plan.version, files: plan.targets.length, native: plan.native.length,
+  const localFast = layout.files.some(p => p.localFast) ?
+    await require('./test-desktop-local-fast.cjs').checkLocalGates(layout.version, root) : undefined;
+  console.log(JSON.stringify({version: plan.version, localFast, files: plan.targets.length, native: plan.native.length,
     fastRequest: count('fast-request'), fastUi: count('fast-ui'), sharedHost: true}));
 }
 main().catch(error => { console.error(error.stack?.slice(-1600) ?? error.message); process.exitCode = 1; });
