@@ -41,6 +41,19 @@ try {
   $before = @(& $patcher @argsForPatch) | Select-Object -Last 1
   Assert-Equal $before.State 'original-patchable' 'overlay input status'
   Assert-Equal (@(& $patcher @argsForPatch -ComputeCandidateHash) | Select-Object -Last 1) $expected 'candidate hash'
+  if ($before.WindowsBuild -ge 22000) {
+    $rejected = $false
+    try { & $patcher @argsForPatch -Install } catch { $rejected = $_.Exception.Message -like '*limited to Windows 10*' }
+    Assert-Equal $rejected $true 'Windows 11 install guard'
+    Assert-Equal (Get-FileHash -LiteralPath $testHelper).Hash $baseline 'Windows 11 changed the fixture'
+    # Simulate only the OS query for the isolated file lifecycle. Never run the helper.
+    function Get-CimInstance {
+      param([string]$ClassName, $ErrorAction)
+      if ($ClassName -ne 'Win32_OperatingSystem') { throw 'Unexpected CIM request' }
+      [pscustomobject]@{BuildNumber=19045}
+    }
+    Write-Output 'Using a simulated Windows 10 OS query for temporary copies only.'
+  }
   & $patcher @argsForPatch -Install -WhatIf
   Assert-Equal (Get-FileHash -LiteralPath $testHelper).Hash $baseline 'WhatIf modified fixture'
   & $patcher @argsForPatch -Install

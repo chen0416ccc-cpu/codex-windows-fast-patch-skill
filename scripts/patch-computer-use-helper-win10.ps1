@@ -3110,6 +3110,27 @@ function Get-Sha256 {
   return Get-Sha256FromBytes ([IO.File]::ReadAllBytes($Path))
 }
 
+function Resolve-ActiveCuaBin {
+  param($Paths, $Live)
+  if ($Live.Backends.Count -eq 1) {
+    if ($Live.Backends[0] -ieq $Paths.Cli) {
+      if ($Live.NodeRepls.Count -eq 0 -or
+          ($Live.NodeRepls.Count -eq 1 -and $Live.NodeRepls[0] -ieq $Paths.NodeRepl)) {
+        return $Paths.Bin
+      }
+    } elseif ($Live.NodeRepls.Count -eq 1) {
+      $root = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\runtimes\cua_node'
+      $bin = Split-Path -Parent $Live.NodeRepls[0]
+      if ((Split-Path -Leaf $bin) -ieq 'bin' -and
+          (Split-Path -Parent (Split-Path -Parent $bin)) -ieq $root -and
+          $Live.NodeRepls[0] -ieq (Join-Path $bin 'node_repl.exe')) {
+        return $bin
+      }
+    }
+  }
+  throw 'Cannot identify one active Desktop runtime. Specify a verified -HelperPath.'
+}
+
 function Resolve-HelperPath {
   param([string]$RequestedPath)
 
@@ -3120,22 +3141,17 @@ function Resolve-HelperPath {
     return [System.IO.Path]::GetFullPath($RequestedPath)
   }
 
-  $runtimeRoot = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\runtimes\cua_node'
-  $candidates = @()
-  if (Test-Path -LiteralPath $runtimeRoot -PathType Container) {
-    $candidates = @(Get-ChildItem -LiteralPath $runtimeRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-      $path = Join-Path $_.FullName 'bin\node_modules\@oai\sky\bin\windows\codex-computer-use.exe'
-      if (Test-Path -LiteralPath $path -PathType Leaf) {
-        Get-Item -LiteralPath $path
-      }
-    } | Sort-Object LastWriteTime -Descending)
+  # Follow the current Desktop's app-server and its REPL, never the newest cache directory.
+  . (Join-Path $PSScriptRoot 'lib\registered-desktop-runtime.ps1')
+  $package = Get-RegisteredCodexDesktopPackage
+  $paths = Get-RegisteredDesktopRuntimePaths $package
+  $live = Get-RegisteredDesktopRuntimeEvidence $package
+  $bin = Resolve-ActiveCuaBin -Paths $paths -Live $live
+  $helper = Join-Path $bin 'node_modules\@oai\sky\bin\windows\codex-computer-use.exe'
+  if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
+    throw 'Active Desktop helper is missing. Specify a verified -HelperPath.'
   }
-
-  if ($candidates.Count -eq 0) {
-    throw "no Computer Use helper found under $runtimeRoot"
-  }
-
-  return $candidates[0].FullName
+  return $helper
 }
 
 function Get-SkyVersion {
@@ -3253,6 +3269,9 @@ if ($ComputeCandidateHash -and ($Install -or $Rollback)) {
 }
 
 $resolvedHelperPath = Resolve-HelperPath $HelperPath
+if (($Install -or $Rollback) -and $resolvedHelperPath -match '[\\/]WindowsApps[\\/]') {
+  throw 'The packaged helper is read-only. Use a staged copy with -HelperPath.'
+}
 $skyVersion = Get-SkyVersion $resolvedHelperPath
 $windowsBuild = Get-WindowsBuild
 $desktopVersion = Get-DesktopVersion
@@ -3329,6 +3348,10 @@ if ($Install) {
   }
   if ($state -ne 'original-patchable') {
     throw "unsupported helper SHA-256: $currentHash"
+  }
+  if ($WindowCapture -and $PatchProfile.SkyVersion -in @('0.8.0','0.8.1') -and
+      [string]::IsNullOrWhiteSpace($HelperPath)) {
+    throw 'Experimental HWND capture requires an explicitly verified -HelperPath.'
   }
   if ($windowsBuild -ge 22000) {
     throw "this profile is limited to Windows 10; detected build $windowsBuild"

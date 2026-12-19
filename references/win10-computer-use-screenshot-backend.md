@@ -6,9 +6,13 @@ Commands below refer to the skill directory as `$SkillRoot`. Resolve it with the
 
 ## Optional HWND capture overlay
 
+Run a read-only status check first. Automatic selection follows the registered Desktop and its active app-server and REPL. An idle package-backed REPL uses the registered package. A missing or ambiguous runtime requires an explicit verified `-HelperPath`. Never choose a cached helper by modification time. Installed WindowsApps files are read-only.
+
+Sky 0.8.0 and 0.8.1 support experimental candidate generation on the exact inputs listed below. Their live occlusion, coordinate and resource checks remain outstanding. Keep these profiles opt-in and supply an explicit verified `-HelperPath` when installing to a writable copy. Obtain explicit permission before native capture or input.
+
 For ordinary overlapping windows, Windows 10 build 19045 supports true WGC window capture without an OS upgrade. The tested Sky 0.7.21 helper instead calls `CreateForMonitor`, caches by HMONITOR, and crops the desktop image to window coordinates. The opt-in `-WindowCapture` overlay changes the cache key to HWND, calls `IGraphicsCaptureItemInterop::CreateForWindow`, and uses a window-local crop origin. Existing input validation, callback/MTA compatibility, encoding, and session cleanup paths remain in place.
 
-This overlay accepts only compatibility-patched SHA-256 `0D89485AE06573C5F65DB35C6E3999C338F2F1B08BEABEA9F9EB429C448E41CD` and produces `BAF8C5542B41B167EA04BA46C864C445F1365BBC096F1C9646748FCFF3E106E3`. The vendor input for that compatibility profile is `804E124859CA964DE65DCE5DBAACCC984CBE04EEB4A211CF142E3083A5886692`. Apply the ordinary compatibility patch first if starting from that vendor file. Unknown hashes are rejected.
+The Sky 0.7.21 overlay accepts only compatibility-patched SHA-256 `0D89485AE06573C5F65DB35C6E3999C338F2F1B08BEABEA9F9EB429C448E41CD` and produces `BAF8C5542B41B167EA04BA46C864C445F1365BBC096F1C9646748FCFF3E106E3`. The vendor input for that compatibility profile is `804E124859CA964DE65DCE5DBAACCC984CBE04EEB4A211CF142E3083A5886692`. Apply the ordinary compatibility patch first if starting from that vendor file. Unknown hashes are rejected.
 
 ```powershell
 $patcher = "$SkillRoot\scripts\patch-computer-use-helper-win10.ps1"
