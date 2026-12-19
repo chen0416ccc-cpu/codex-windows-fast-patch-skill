@@ -74,7 +74,7 @@ Claude Code 可将目标改为 `$env:USERPROFILE\.claude\skills\codex-windows-fa
 **安装后，直接向 AI 助手描述问题，例如：**
 
 ```text
-使用 codex-windows-fast-patch，检查并修复 Codex 更新后的模型列表、
+使用 codex-windows-fast-patch，检查并修复 Codex 更新后的模型与速度选项缺失、界面与插件异常、
 浏览器和电脑操控问题。保留我的配置与会话，完成后做后台核验并清理临时文件。
 ```
 
