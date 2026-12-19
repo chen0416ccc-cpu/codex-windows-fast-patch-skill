@@ -14,6 +14,7 @@ const desktop2612015006 = require('./desktop-2612015006-profiles.json');
 const desktop2612092770 = require('./desktop-2612092770-profiles.json');
 const desktop2612095187 = require('./desktop-2612095187-profiles.json');
 const desktop2612122500 = require('./desktop-2612122500-profiles.json');
+const desktop2612152850 = require('./desktop-2612152850-profiles.json');
 const { profiles: projectProfiles, relativePath: projectPath } = require('./patch-project-archive-state.cjs');
 const modelExperienceKinds = new Set(['custom-models', 'fast-request', 'fast-ui', 'ultra', 'ultra-host']);
 
@@ -28,7 +29,7 @@ function replaceOnce(source, before, after) {
 // Later 26.1029 builds rename hashed bundles while keeping every anchor; each
 // variant pins the renamed file and its complete original hash.
 function layouts() {
-  return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500].flatMap(layout => [
+  return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850].flatMap(layout => [
     { version: layout.version, files: layout.files, native: layout.native },
     ...(layout.variants ?? []).map(variant => {
       const swap = profile => variant.files[profile.file] ? { ...profile, ...variant.files[profile.file] } : profile;
@@ -53,6 +54,36 @@ function selectEdits(profile, scope) {
   assert(['desktop', 'model-experience', 'bundled-marketplace'].includes(scope), 'Unsupported desktop patch scope');
   return scope === 'desktop' ? profile.edits : profile.edits.filter(edit => scope === 'model-experience' ?
     modelExperienceKinds.has(edit.kind) : edit.kind.startsWith('bundled-'));
+}
+
+// Keep the marker shared with earlier installations so their overlays are reversible.
+const localFastTag = '/*CWP_LOCAL_TIER_4238_V1*/';
+
+// These additional edits form one reversible unit on top of a pinned V2 asset.
+// Never infer a local provider from a null auth method alone.
+function localFastEdits(profile) {
+  const [edit] = profile.edits;
+  assert.equal(profile.edits.length, 1);
+  const {host, view, gate, loading, data, pending, error, method, config} = profile.localFast;
+  if (edit.kind === 'fast-ui') {
+    // Recompute after the memoized method check: loading and policy can change
+    // without the auth method ever changing from null.
+    const tail = `${loading}=!!${view}?.isLoading||${gate}&&${pending};`;
+    const ready = `"local"===${host}&&${view}?.authMethod===null&&${view}.requiresAuth===false&&` +
+      `${view}.isLoading===false&&!${error}&&!${pending}&&${data}?.supportsIndependentSpeedModes===true`;
+    return [[',' + tail, `;${localFastTag}${gate}=${gate}||(${ready});let ${tail}`]];
+  }
+  assert.equal(edit.kind, 'fast-request');
+  // Each pinned G4w3 copy reuses the loader name for the inner auth method.
+  const state = `${config}=${method}("${profile.localFast.requirements ?? 'B81s'}")`;
+  const fetch = `let ${data}=await ${config}.G(e,t,{priority:"critical"});`;
+  const guard = 'cwpLocal?.authLoading===false&&cwpLocal.authMethod===null&&cwpLocal.requiresAuth===false';
+  return [
+    [state + ';' + method + '.d(t,{},{q:', state + `,cwpSpeedState=${method}("SPnB");${method}.d(t,{},{q:`],
+    [edit.after, localFastTag + `const cwpLocal=${method}===null&&t==="local"?e.get(cwpSpeedState.P):null;` +
+      edit.after.replace(')return null;', `&&!(${guard}))return null;`)],
+    [fetch + 'return e.query', fetch + `if(cwpLocal&&${data}?.supportsIndependentSpeedModes!==true)return null;return e.query`],
+  ];
 }
 
 function restoreState(source, profile) {
@@ -81,6 +112,11 @@ function restoreState(source, profile) {
     for (const edits of [profile.edits, legacyEdits, selectEdits(profile, 'model-experience')].filter(edits => edits.length)) {
       let original = state.source;
       try {
+        if (profile.localFast && original.includes(localFastTag)) {
+          for (const [before, after] of localFastEdits(profile).reverse()) {
+            original = replaceOnce(original, after, before);
+          }
+        }
         for (const edit of [...edits].reverse()) {
           if (edit.after.includes('__MODELS_JSON__')) {
             const [prefix, suffix] = edit.after.split('__MODELS_JSON__');
@@ -111,8 +147,11 @@ function transform(source, profile, models, scope = 'desktop') {
   const { original, appliedEdits, projectEdits } = restoreState(source, profile);
   // A targeted model update must not remove an existing complete desktop patch.
   const edits = profile.edits.filter(edit => requested.includes(edit) || appliedEdits.includes(edit));
-  const desktop = edits.reduce((text, edit) => replaceOnce(text, edit.before,
+  let desktop = edits.reduce((text, edit) => replaceOnce(text, edit.before,
     edit.after.replace('__MODELS_JSON__', () => JSON.stringify(models))), original);
+  if (profile.localFast && edits.length) {
+    for (const [before, after] of localFastEdits(profile)) desktop = replaceOnce(desktop, before, after);
+  }
   const output = projectEdits.reduce((text, [before, after]) => replaceOnce(text, before, after), desktop);
   return { original, source: output, status: source === output ? 'already-patched' : 'patched' };
 }

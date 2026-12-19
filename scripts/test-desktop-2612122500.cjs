@@ -9,10 +9,10 @@ const heartbeat = require('./patch-thread-automations.cjs');
 const {patchSource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the extracted original 26.1212.2500.0 or 26.1212.4238.0 Desktop archives');
+assert(root, 'Pass the extracted original 26.1212.2500.0, 26.1212.4238.0 or 26.1212.5555.0 Desktop archives');
 const models = ['fixture-model'];
 const plan = desktop.planFiles(root, models);
-assert(['26.1212.2500.0', '26.1212.4238.0'].includes(plan.version));
+assert(['26.1212.2500.0', '26.1212.4238.0', '26.1212.5555.0'].includes(plan.version));
 assert.equal(plan.targets.length, 15);
 assert.equal(plan.native.length, 5);
 const layout = desktop.layouts().find(p => p.version === plan.version);
@@ -90,7 +90,7 @@ async function main() {
       assert.equal(desktop.transform(proxy, profile, models).source, target.source);
     }
     for (const {kind, after} of profile.edits) {
-      if (kind === 'fast-request') await checkRequest(target.source);
+      if (kind === 'fast-request') await checkRequest(profile.localFast ? target.input.replace(profile.edits[0].before, after) : target.source);
       if (kind === 'fast-ui') checkUi(target.source);
       if (kind === 'startup-renderer-diagnostics') checkSharedHost(target);
       if (kind === 'ultra' || kind === 'ultra-host') {
@@ -114,7 +114,9 @@ async function main() {
       }
     }
   }
-  console.log(JSON.stringify({version: plan.version, files: plan.targets.length, native: plan.native.length,
+  const localFast = layout.files.some(p => p.localFast) ?
+    await require('./test-desktop-local-fast.cjs').checkLocalGates(layout.version, root) : undefined;
+  console.log(JSON.stringify({version: plan.version, localFast, files: plan.targets.length, native: plan.native.length,
     fastRequest: count('fast-request'), fastUi: count('fast-ui'), sharedHost: true}));
 }
 main().catch(error => { console.error(error.stack?.slice(-1600) ?? error.message); process.exitCode = 1; });
