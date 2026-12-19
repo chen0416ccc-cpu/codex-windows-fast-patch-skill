@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\repair-deployment-state.ps1')
 . (Join-Path $PSScriptRoot 'lib\repair-storage.ps1')
+. (Join-Path $PSScriptRoot 'lib\registered-desktop-runtime.ps1')
 
 function Test-InstallerExited {
   param([object]$State)
@@ -38,15 +39,6 @@ function Get-DesktopLaunchEvidence {
     Select-Object -First 1
   if (-not $process) { throw "A launched Codex Desktop window from the exact target package was not found: $expectedPath" }
   return $process
-}
-
-function Get-CodexCliPath {
-  $binRoot = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
-  $cli = Get-ChildItem -LiteralPath $binRoot -Recurse -Filter codex.exe -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if (-not $cli) { throw "A user-local Codex CLI was not found under $binRoot" }
-  return $cli.FullName
 }
 
 function Test-ModelListFastTiers {
@@ -206,7 +198,7 @@ $fastWirePassed = Select-String -LiteralPath $state.transcriptPath -SimpleMatch 
   'fast verification: request wire service_tier=priority' -Quiet
 if (-not $fastWirePassed) { throw 'The repair transcript lacks a passing Fast request wire capture.' }
 
-$cliPath = Get-CodexCliPath
+$cliPath = Get-RegisteredCodexModelCli $package
 $modelList = Test-ModelListFastTiers -CliPath $cliPath
 $evidenceBase = $StatePath + '.finalization'
 $strict = Invoke-StrictComputerUseVerification -EvidenceBase $evidenceBase

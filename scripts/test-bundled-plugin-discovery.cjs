@@ -12,6 +12,20 @@ let checks = 0;
 for (const layout of desktop.layouts()) {
   const profile = layout.files.find(profile => profile.edits.some(edit => edit.kind === 'bundled-deep-research'));
   const edit = profile.edits.find(edit => edit.kind === 'bundled-deep-research');
+  for (const optional of profile.edits.filter(edit => edit.kind === 'bundled-plan')) {
+    for (const enabled of [undefined, false, true]) {
+      const saved = enabled === undefined ? {} : {'plan@openai-bundled': {enabled}};
+      const before = JSON.stringify(saved);
+      const descriptor = vm.runInNewContext('({...catalog,' + optional.after + '})', {
+        catalog: {name: 'plan', installWhenMissing: true}
+      });
+      assert.equal(descriptor.isAvailable({features: {planSkill: false}}), true);
+      assert.equal(descriptor.installWhenMissing, false);
+      assert.equal([descriptor].filter(item => item.installWhenMissing).length, 0);
+      assert.equal(JSON.stringify(saved), before);
+      checks += 4;
+    }
+  }
   for (const enabled of [undefined, false, true]) {
     // A deliberately auto-installing catalog makes an inherited default observable.
     const saved = enabled === undefined ? {} : {'deep-research@openai-bundled': {enabled}};
@@ -35,7 +49,8 @@ for (const root of process.argv.slice(2)) {
   const targeted = desktop.planFiles(root, ['fixture-model'], 'bundled-marketplace');
   assert.equal(targeted.targets.length, 1);
   assert.equal(targeted.targets[0].file, profile.file);
-  assert.equal(targeted.targets[0].source, original.replace(edit.before, edit.after));
+  const bundled = profile.edits.filter(item => item.kind.startsWith('bundled-'));
+  assert.equal(targeted.targets[0].source, bundled.reduce((text, item) => text.replace(item.before, item.after), original));
   assert.equal(desktop.transform(targeted.targets[0].source, profile, ['fixture-model'],
     'bundled-marketplace').status, 'already-patched');
   assert.equal(desktop.transform(targeted.targets[0].source, profile, ['fixture-model']).source, safe);
@@ -49,6 +64,10 @@ for (const root of process.argv.slice(2)) {
   assert.equal(desktop.transform(prior, profile, ['fixture-model']).source, safe);
   assert.equal(desktop.transform(preStartup, profile, ['fixture-model']).source, safe);
   assert.equal(desktop.transform(safe, profile, ['fixture-model']).status, 'already-patched');
+  for (const added of bundled.filter(item => item.kind === 'bundled-plan')) {
+    assert.equal(desktop.transform(safe.replace(added.after, added.before), profile, ['fixture-model']).source, safe);
+    checks++;
+  }
   checks += 4;
   if (membership) {
     for (const source of new Set([safe, prior, preStartup])) {

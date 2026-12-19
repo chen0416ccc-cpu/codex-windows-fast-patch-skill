@@ -2720,6 +2720,69 @@ function Find-ComputerUseSurfaceTarget {
   return $candidates[0]
 }
 
+function Get-SplitProxyProfile {
+  param([string]$AppRoot)
+  # Select the whole tuple by app hash. Never mix webviews or launchers across builds.
+  $profiles = @(
+    @{
+      Version = '26.1209.2770.0'
+      Original = '69C846B9720DB5BACFEC65E7A2E85171AC2B972BFEC9977C1FC5CCF693EC69F6'
+      Patched = 'EA6ACE016247E7C9725C0965C6896BA0A1D943EBC72D069E6EE5CB3D87EB080B'
+      OriginalHost = '8A058C401098C4C0300F2B9B35D43052038C39EDE51071517F78B16984F14624'
+      PatchedHost = '4C12A802DA4391873414E731B5798CCDDF6B77F3C1481D6AEC035E87F11D3D50'
+      Webview = '6DBC1C26CDF43AB72D04519807F1935386AB509BDDED4FA2F56B72831CCD03EE'
+    }
+    @{
+      Version = '26.1209.5187.0'
+      Original = '36ACCA2D6950AB55FDD3BC3ECE373D034CC931FB5EC219C0E454A41A9D9A1C27'
+      Patched = 'B0C32F5BF12C7A30A4C5B182A7997078EEEADA891672D2443499502F4AF4328B'
+      OriginalHost = 'ADA453372CA46D25FB296970B793FD2D0B76870C1CFC7591A208161858171B55'
+      PatchedHost = '0432A30CA400C0F2CCF62CEDB0F7464D04F77784971151295446DE05071A0B4E'
+      Webview = '89BEE22FAC860B7A7787EFC288BFEC858D3CAF77169564DD3026C7862768825D'
+    }
+    @{
+      Version = '26.1212.2500.0'
+      Original = '1624E6648E2C1101286BB260797BCF1C6F7253DA3313234D5B221474B0E01608'
+      Patched = '860AD337A2A92B767FE460A3771A1FBB7245A5765954C5EDCB000D257CB535B2'
+      OriginalHost = '03813C47C06889AD011D1F388A33DC16AA9B1013230A440CBA0F3258E1575BD9'
+      PatchedHost = '98B5B115C8D039525B055595DC94E2F8B7D6DBCA255A2BFF82A017F91CCD2A1E'
+      Webview = '825A89CDFADFCFF02B55AFCB20C02E34811DF5FAE83BCD4024F3335B729C9B13'
+    }
+    @{
+      Version = '26.1212.4238.0'
+      Original = '3037E1C0B361F13E5150AF8FC0D64C103A85C821971F241EAA36A46A83EF8023'
+      Patched = '670EAE774DEA54B5E68BCEABDA2C47D3D13E97C507AAA3AB47ACBCC858BB7F16'
+      OriginalHost = 'C570339ED2962E0DCFBE51483433EC67B007B919C9490DEBB8CE2066E5D1571F'
+      PatchedHost = '05785179493C81FCBBFCD65909F2AD3A0BCE39A95340ED1E85C365BA56ED0753'
+      Webview = 'E40EEADCDB710DD4539E6DBA7D788191008DCCB8251019291DA2C30E8DB407DA'
+    }
+    @{
+      Version = '26.1215.2850.0'
+      Original = '636B51878DAB139640CFA0EC43FEC228F7DB9DB53CED572A3DB8E188374AFEE0'
+      Patched = '3EA40257B065275AB47EE975BAAEF73363EA5F4FD8876994878E28E28D365B5F'
+      OriginalHost = 'B21D85CE8491691393E66EAF99E82CCE40EF4C7C91920AF28FF720F9C2F9F8A3'
+      PatchedHost = '7C7F3E949180BDD80CBA7927F2AD3360E10E29B13F6102C8781299BC7DC09377'
+      Webview = 'DC3EDFB8DE9DA4F54F991F4B43F0A0FBB8E1B7EAE78510E5C68DE36F1269D4CE'
+    }
+  )
+  $webview = Join-Path $AppRoot 'resources\webview.asar'
+  $appHash = (Get-FileHash -LiteralPath (Join-Path $AppRoot 'resources\app.asar') -Algorithm SHA256 -ErrorAction Stop).Hash
+  $matched = @($profiles | Where-Object { $appHash -in @($_.Original, $_.Patched) })
+  if (-not (Test-Path -LiteralPath $webview -PathType Leaf)) {
+    if ($matched.Count) { Fail 'Missing split proxy webview archive' }
+    return $null
+  }
+  if ($matched.Count -ne 1) { Fail 'Unsupported split proxy app archive' }
+  $profile = $matched[0]
+  $already = $appHash -eq $profile.Patched
+  $expectedHost = if ($already) { $profile.PatchedHost } else { $profile.OriginalHost }
+  if ((Get-FileHash -LiteralPath $webview -Algorithm SHA256 -ErrorAction Stop).Hash -ne $profile.Webview -or
+      (Get-FileHash -LiteralPath (Join-Path $AppRoot 'ChatGPT.exe') -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expectedHost) {
+    Fail 'Split proxy webview or integrity host mismatch'
+  }
+  return @{ Version = $profile.Version; OutputHash = $profile.Patched; AlreadyPatched = $already }
+}
+
 function Invoke-PatchAppAsar {
   param(
     [string]$WorkAppPath,
@@ -2742,11 +2805,27 @@ function Invoke-PatchAppAsar {
   }
   $nodePath = (Get-RequiredCommand 'node').Source
 
+  $splitProxy = if ($OnlyNodeReplProxyEnv) { Get-SplitProxyProfile $WorkAppPath }
   if (Test-Path -LiteralPath $extractDir) {
     Remove-DirectoryRobust -Path $extractDir -RequiredRoot $WorkDir
   }
   Write-Log 'extracting app.asar'
   Invoke-NpxAsar 'extract' $asarPath $extractDir
+  $webviewAsarPath = Join-Path $WorkAppPath 'resources\webview.asar'
+  if ($splitProxy) {
+    Write-Log "Pinned split proxy profile $($splitProxy.Version); preserving webview.asar verbatim"
+  } elseif (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+    $splitExtract = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('extract', $webviewAsarPath, $extractDir)
+    Write-Log "Split webview ASAR extraction: $splitExtract"
+    $splitModelAsset = @('400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js') |
+      Where-Object { Test-Path -LiteralPath (Join-Path $extractDir ('webview\assets\async\' + $_)) -PathType Leaf }
+    if (@($splitModelAsset).Count -ne 1) {
+      Fail 'Unsupported split webview ASAR layout'
+    }
+    if ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyComputerUseSurfaceAndProxyEnv) {
+      Fail 'This targeted mode is not validated for split webview ASAR; use the complete pinned desktop mode'
+    }
+  }
   $patchers = Write-PatcherFiles $WorkDir
 
   $threadAutomationChanged = $false
@@ -2764,10 +2843,14 @@ function Invoke-PatchAppAsar {
         return $false
       }
       if (-not $threadAutomationChanged) { return $false }
-      $automationRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') `
-        @($asarPath, $extractDir, $newAsarPath, '--all')
+      $automationRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') `
+        @('repack', $asarPath, $extractDir, $newAsarPath)
       Write-Log "Thread automation preserved ASAR layout: $automationRepack"
       Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+      $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+      if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+        Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+      }
       return $true
     }
   }
@@ -2794,14 +2877,30 @@ function Invoke-PatchAppAsar {
     & $nodePath --check $proxyTarget
     if ($LASTEXITCODE -ne 0) { Fail 'Node REPL proxy environment asset failed node --check' }
     Write-Log 'Node REPL proxy environment asset syntax check passed'
-    if ($DryRun -and -not $OnlyComputerUseSurfaceAndProxyEnv) {
+    if ($splitProxy -and ($proxyTargets[0].Name -cne 'early-bootstrap.js' -or
+        $splitProxy.AlreadyPatched -ne ($proxyResult -eq 'already-patched'))) {
+      Fail 'Unexpected split proxy target or patch state'
+    }
+    if ($DryRun -and -not $OnlyComputerUseSurfaceAndProxyEnv -and -not $splitProxy) {
       Write-Log 'dry run: proxy environment target validation completed; no package was changed'
       return $false
     }
     if (-not $OnlyComputerUseSurfaceAndProxyEnv) {
       if ($proxyResult -eq 'already-patched') { return $false }
-      Write-Log 'repacking app.asar'
-      Invoke-NpxAsar 'pack' $extractDir $newAsarPath
+      $expectedEntry = '.vite/build/' + $proxyTargets[0].Name
+      $layout = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') `
+        @($asarPath, $extractDir, $newAsarPath, '--all') | ConvertFrom-Json
+      if (@($layout.changed).Count -ne 1 -or $layout.changed[0] -cne $expectedEntry) {
+        Fail "proxy-only ASAR must change exactly $expectedEntry"
+      }
+      Write-Log "proxy-only ASAR preserved layout: changed=$expectedEntry unpacked=$($layout.unpacked)"
+      if ($splitProxy -and (Get-FileHash -LiteralPath $newAsarPath -Algorithm SHA256 -ErrorAction Stop).Hash -ne $splitProxy.OutputHash) {
+        Fail 'Split proxy output hash mismatch'
+      }
+      if ($DryRun) {
+        Write-Log 'dry run: pinned split proxy output verified in scratch space; package copy unchanged'
+        return $false
+      }
       Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
       return $true
     }
@@ -2833,7 +2932,7 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js') |
+  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js') |
     ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if (($OnlyModelExperience -or $OnlyBundledMarketplaceCopy) -and $modernModelAsset) {
@@ -2859,10 +2958,14 @@ function Invoke-PatchAppAsar {
       return $false
     }
     Write-Log "repacking $modernScopeName with original unpacked files and shared extents"
-    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') `
-      @($asarPath, $extractDir, $newAsarPath, '--all')
+    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') `
+      @('repack', $asarPath, $extractDir, $newAsarPath)
     Write-Log "$modernScopeName preserved ASAR layout: $modernRepack"
     Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+    $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+      Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+    }
     return $true
   }
 
@@ -3035,10 +3138,14 @@ function Invoke-PatchAppAsar {
       return $false
     }
     Write-Log 'repacking app.asar with original unpacked entries and shared extents'
-    $stateRepacker = Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs'
-    $repackResult = Invoke-NodePatcher $nodePath $stateRepacker @($asarPath, $extractDir, $newAsarPath)
+    $stateRepacker = Join-Path $PSScriptRoot 'split-desktop-asar.cjs'
+    $repackResult = Invoke-NodePatcher $nodePath $stateRepacker @('repack-project', $asarPath, $extractDir, $newAsarPath)
     Write-Log "project/archive preserved layout: $repackResult"
     Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+    $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+      Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+    }
     return $true
   }
 
@@ -3078,7 +3185,7 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js') |
+  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js') |
     ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if ($modernAsset) {
@@ -3118,9 +3225,13 @@ function Invoke-PatchAppAsar {
       return $false
     }
     Write-Log 'repacking pinned app.asar with original unpacked files and shared extents'
-    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'repack-project-archive-asar.cjs') @($asarPath, $extractDir, $newAsarPath, '--all')
+    $modernRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('repack', $asarPath, $extractDir, $newAsarPath)
     Write-Log "Pinned desktop preserved ASAR layout: $modernRepack"
     Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+    $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+    if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
+      Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force
+    }
     return $true
   }
 
@@ -3449,6 +3560,7 @@ function Add-LocalMarketplace {
 function Patch-ChromePluginWindowsRegistryParsing {
   param([string]$WorkApp)
 
+  if ($OnlyModelExperience) { return 'skipped-targeted-model-experience' }
   if ($OnlyComputerUseSurfaceAndProxyEnv) { return 'skipped-targeted-computer-use-surface-and-proxy-env' }
   if ($OnlyNodeReplProxyEnv) { return 'skipped-targeted-node-repl-proxy-env' }
   if ($OnlyComputerUseSurface) {
@@ -3499,9 +3611,10 @@ function Patch-ChromePluginWindowsRegistryParsing {
 }
 
 function Invoke-FastModeVerification {
-  $codex = Find-CodexCli
-  if (-not $codex) {
-    Fail 'fast verification requires a runnable codex CLI outside the protected WindowsApps package path'
+  param([string]$StagedApp)
+  $codex = Join-Path $StagedApp 'resources\codex.exe'
+  if (-not (Test-Path -LiteralPath $codex -PathType Leaf)) {
+    Fail 'fast verification requires the CLI from the staged Desktop package'
   }
   Write-Log "fast verification CLI: $codex"
 
@@ -3940,7 +4053,7 @@ try {
   }
 
   if ($VerifyFastModeRequest) {
-    Invoke-FastModeVerification
+    Invoke-FastModeVerification $workApp
   }
 
   if ($CleanupWindowsSdkAfterInstall) {

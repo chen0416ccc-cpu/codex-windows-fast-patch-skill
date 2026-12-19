@@ -1,18 +1,21 @@
+. (Join-Path $PSScriptRoot 'registered-desktop-runtime.ps1')
+
 function Get-RepairModelInventory {
   param([string]$CliPath)
+  $nodePath = $null
   if (-not $CliPath) {
-    $binRoot = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
-    $hit = Get-ChildItem -LiteralPath $binRoot -Filter codex.exe -Recurse -File -ErrorAction SilentlyContinue |
-      Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-    if (-not $hit) { throw 'No user-local Codex CLI is available; pass explicit CustomModels when launching repair.' }
-    $CliPath = $hit.FullName
+    $package = Get-RegisteredCodexDesktopPackage
+    $CliPath = Get-RegisteredCodexModelCli $package
+    $nodePath = (Get-RegisteredDesktopRuntimePaths $package).Node
   }
-  $node = Get-Command node.exe -ErrorAction Stop | Select-Object -First 1
+  if (-not $nodePath -or -not (Test-Path -LiteralPath $nodePath -PathType Leaf)) {
+    $nodePath = (Get-Command node.exe -ErrorAction Stop | Select-Object -First 1).Source
+  }
   $probe = Join-Path (Split-Path -Parent $PSScriptRoot) 'probe-repair-models.cjs'
   $previousPreference = $ErrorActionPreference
   try {
     $ErrorActionPreference = 'Continue'
-    $output = @(& $node.Source $probe $CliPath 2>&1)
+    $output = @(& $nodePath $probe $CliPath 2>&1)
     $probeExit = $LASTEXITCODE
   } finally { $ErrorActionPreference = $previousPreference }
   if ($probeExit -ne 0) { throw 'Cannot read the active model catalog; no old model defaults were substituted. Pass explicit CustomModels or fix model/list.' }

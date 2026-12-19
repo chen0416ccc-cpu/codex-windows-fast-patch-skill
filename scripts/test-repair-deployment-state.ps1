@@ -162,12 +162,13 @@ Assert ($errors.Count -eq 0) 'runner AST parses'
 $save = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Save-RepairCheckpoint' }, $true)
 Invoke-Expression $save.Extent.Text
 $mainTry = $ast.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.TryStatementAst] } | Select-Object -Last 1
-$tail = @($mainTry.Body.Statements | Where-Object { $_.Extent.StartOffset -ge ($mainTry.Body.Statements | Where-Object { $_.Extent.Text -eq '$cliPath = Get-CodexCli' }).Extent.StartOffset })
+$tailStart = $mainTry.Body.Statements | Where-Object { $_.Extent.Text.StartsWith('$script:RepairDeploymentState.recoveryPackageFullName =') }
+Assert ($null -ne $tailStart) 'pre-deployment state assignment found'
+$tail = @($mainTry.Body.Statements | Where-Object { $_.Extent.StartOffset -ge $tailStart.Extent.StartOffset })
 Assert ($tail.Count -gt 10) 'real transaction and cleanup statements extracted'
 $transaction = [scriptblock]::Create('try {' + [Environment]::NewLine + (($tail | ForEach-Object { $_.Extent.Text }) -join [Environment]::NewLine) + [Environment]::NewLine + '} catch ' + $mainTry.CatchClauses[0].Body.Extent.Text)
 function Write-Log([string]$Message) { $script:messages += $Message }
-function Get-CodexCli { 'fixture-cli' }
-function Start-AndValidateCodex { param($Package, $PatchedVersion, $CliPath) $script:validationCalls++ }
+function Start-AndValidateCodex { param($Package, $PatchedVersion) $script:validationCalls++ }
 function Invoke-RecoverableMsixInstall {
   param($MsixPath, $RecoveryMsixPath, $ValidateInstalledPackage, $PackageName)
   $script:transactionCalls++

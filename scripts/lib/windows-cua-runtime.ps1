@@ -44,6 +44,16 @@ Before judging a screenshot, bring the target forward with its exposed Raise sec
   if ($before.Contains('cua.getApp({ windowId:') -and $before.Contains('cua.listWindows()')) {
     return 'already-correct'
   }
+  $vendorWindowIdDoc = @'
+On Windows, choose the requested window by app and title from the inventory. Pass the selected window's ID as returned.
+
+```javascript
+let app = await cua.getApp({ windowId: selected.id });
+```
+'@
+  if ($before.TrimEnd() -ceq $vendorWindowIdDoc.Replace("`r`n", "`n").TrimEnd()) {
+    return 'already-correct'
+  }
   if ($before.TrimEnd() -cne $original) {
     throw "unrecognized Windows CUA entry instructions; left unchanged: $path"
   }
