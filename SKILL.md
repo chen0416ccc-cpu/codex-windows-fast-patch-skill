@@ -32,9 +32,29 @@ If the agent already knows the directory it loaded this `SKILL.md` from, assign 
 
 ## Self-Update Preflight
 
-Before updating the skill or changing patch code, inspect its actual update source and compare the available main refs with the installed files and local edits. A direct clone of this project uses `origin/main`; a fork also needs comparison with this project's main. Do not require users to create a fork, add a duplicate remote or change their remote URLs merely to use the skill. Reuse an existing remote fix or effective PR; add only evidence-backed missing behavior. A zero `HEAD..origin/main` count does not establish freshness when `origin` is a fork or the installed copy has a separate overlay.
+At the start of every skill invocation, including diagnosis and repair, check the installed skill against this project's GitHub `main` before using repair scripts. Report the installed and remote commit IDs and whether the working files match. This is a best-effort update step. Skip network access when the user asks for offline work. On a resumed deployment inspect the saved installer state first and leave its pinned files intact.
 
-Use `$SkillRoot` when it is a Git checkout. For a copied/plugin installation, inspect its recorded source/version and preserve the installed overlay; use a persistent source checkout when source comparison or code changes are needed. Absence of `.git` does not establish that a copy is current. Ordinary diagnosis with installed tools does not itself require a checkout or network access. Read [remote review and publication](references/remote-review-and-publication.md) before changing patch code or publishing a fix. Reuse existing commits/PRs when they already cover the task, without empty commits or duplicate PRs.
+For a direct project clone run the following check. When the status is `review-main`, inspect the incoming commits and file changes, then automatically fast-forward the clean installation to the reviewed commit and reload this file before continuing. A personal development branch or a checkout intentionally pinned to a release should keep its chosen revision unless the user requests an update there.
+
+```powershell
+$update = Join-Path $SkillRoot 'scripts\update-skill-from-github.ps1'
+$check = & $update -SkillRoot $SkillRoot
+$check
+if ($check.Status -eq 'review-main') {
+  git -C $SkillRoot log --oneline "$($check.Before)..$($check.Main)"
+  git -C $SkillRoot diff --stat $check.Before $check.Main
+}
+```
+
+Review the incoming diff on a clean installation with `git -C $SkillRoot diff $check.Before $check.Main`. For `review-main` apply the reviewed commit automatically and check the returned status.
+
+```powershell
+& $update -SkillRoot $SkillRoot -ReviewedMain $check.Main
+```
+
+For local edits, divergent history, forks and copied installations, follow [remote review and publication](references/remote-review-and-publication.md). Preserve the overlay, compare the actual source and the project's main, and use a separate reviewed checkout as needed. If Git or the network is unavailable, continue with applicable local checks and state what could not be verified. Never report an unverified or modified copy as current. Never force a reset, discard changes or publish as part of self-update.
+
+Before changing patch code, compare open PRs and reuse covered fixes. For each update or PR, tell the user what changed in practical terms before merging. Identify the old and new behavior, defaults, prerequisites and any lost or narrowed capability. Distinguish the contributor's changes from your own edits. Exercise old and new paths, including rollback where relevant. State the reason for accepting or returning the change and identify gaps in verification. Repeat the outcome and any limitations in the final report. If new behavior unexpectedly removes an existing feature, resolve the regression before merging.
 
 Ordinary installation, update and local repair do not authorize repository publishing or create a duty to contribute. If a human explicitly asks the agent to contribute a fix or idea to this project, first read [the contribution rules](AGENTS.md#human-directed-pr-contributions), then validate and follow the authorized publication workflow; record the commit, base/head and PR URL. Otherwise keep any necessary repair local and report its validation and limits without pushing branches or opening PRs.
 
@@ -189,6 +209,23 @@ The target state is the Desktop Codex home: normally `$env:USERPROFILE\.codex`. 
 Before starting from VS Code Codex or external PowerShell, confirm no User-level or Machine-level `CODEX_HOME` is set. Do not set global `CODEX_HOME`, do not copy `.codex` into `.codex-cli`, and do not expose or commit `auth.json`, API keys, OAuth tokens, MCP credentials, browser profiles, or local credential stores. Start with a Desktop-state backup, run read-only package/config/log checks, then run the relevant `-DryRun`. Only use `-Install`, full `repatch-codex-windows.ps1`, or targeted `*-windows-msix.ps1 -Install -Launch -InstallPrerequisites` after the dry run finds and validates the intended targets.
 
 Use the background verification below after relaunch. Actual native screenshot/input testing is an optional, separately authorized diagnostic; its absence must not block completion of an ordinary repair. An external executor can use the official runtime for read-only enumeration, but it cannot replace Desktop's trusted Chrome/browser channel. Report each layer according to the evidence actually collected. For explicitly requested native interaction diagnostics outside Desktop, see the external-executor case in `references/restriction-debug-cases.md`.
+
+## Desktop Fast On Split 26.1212.4238 and 26.1215.4371
+
+Full and model-only repairs on these builds check the actual Desktop speed controls and request modules. A successful CLI priority capture alone cannot establish the Desktop behavior. Support for Chrome 26.1215.40051 uses the pinned native host and manifest installer. The native Power slider, Goal, plugin and Windows surface checks remain in place. This profile does not add a phone repair, an optional project or archive repair, or a new Windows 10 screenshot profile.
+
+Use the original extracted assets with `test-desktop-2612122500.cjs` for 4238 or `test-desktop-2612152850.cjs` for 4371. Run the matching full and model-only dry runs. Replay with the registered Desktop CLI from the intended project directory before deployment and after restart.
+
+```powershell
+. (Join-Path $SkillRoot 'scripts\lib\registered-desktop-runtime.ps1')
+$pkg = Get-RegisteredCodexDesktopPackage
+# For staged content add -WebviewPath <staged app\resources\webview.asar>.
+Test-DesktopFastReplay -Package $pkg | Select-Object model,serviceTiers,desktopFast,replay
+```
+
+Expect six UI hooks and four request paths on 4238 or seven paths on 4371. Explicit Fast resolves to priority, Standard to null, and a configured priority is retained. The local fallback requires an explicitly loaded local host, a null method, no OpenAI login requirement and independent speed support. Keep account, policy, model tiers and speed choices intact. The recoverable runner checks the configured model, falling back to the default only if unset. A hidden, unavailable or non-priority model can prevent Fast verification. Report this and preserve user settings.
+
+Replay uses real bundle functions with simulated renderer dependencies and read-only host responses. Report actual menu selection, wire capture and provider acceleration separately. Do not send a test turn by default.
 
 ## Default Verification Without Desktop Input
 
@@ -780,6 +817,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\manage-c
 - The install log launches the patched Desktop package through its AppUserModelId, avoiding direct-executable access failures under `WindowsApps`.
 - The manifest-declared Codex Desktop process stays alive from the installed package, currently `...\app\ChatGPT.exe` on newer builds and `...\app\Codex.exe` on older builds.
 - Fast Mode verification reaches `/v1/responses` and logs `request wire service_tier=priority`; `/v1/models` probes alone do not pass verification. When the app-server fallback is used, it also logs `thread/start serviceTier=priority`.
+- For 4238 and 4371 require the [Desktop Fast replay](#desktop-fast-on-split-2612124238-and-2612154371). Record the current selection separately.
 - The patch log includes `fast-mode UI patch result` and `locale i18n patch result`, each either `patched` or `already-patched`.
 - The patch log includes `custom models patch result`, and the patched model filter contains all configured custom model IDs.
 - The patch log includes `browser-use gate patch result`, either `patched` or `already-patched`.
