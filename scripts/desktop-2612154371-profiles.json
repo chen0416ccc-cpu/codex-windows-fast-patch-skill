@@ -38,7 +38,11 @@
           "before": "let e=\"CODEX_WINDOWS_REGISTERED_CORE\";k=[...new Set([...n,e])];",
           "after": "let e=\"CODEX_WINDOWS_REGISTERED_CORE\";k=[...new Set([...n,e,...[\"HTTP_PROXY\",\"HTTPS_PROXY\",\"ALL_PROXY\",\"NO_PROXY\",\"http_proxy\",\"https_proxy\",\"all_proxy\",\"no_proxy\"].filter(e=>process.env[e])])];/*CODEX_NODE_REPL_PROXY_ENV_V1*/"
         }
-      ]
+      ],
+      "proxyOnly": {
+        "sha256": "0ed4e11dd2a8110eb7abd9c8b785b2c08ae6b41c18e01edf2ffb0010168c897f",
+        "after": "let e=`CODEX_WINDOWS_REGISTERED_CORE`;k=[...new Set([...n,e,...[\"HTTP_PROXY\",\"HTTPS_PROXY\",\"ALL_PROXY\",\"NO_PROXY\",\"http_proxy\",\"https_proxy\",\"all_proxy\",\"no_proxy\"].filter(e=>process.env[e])])];/*CODEX_NODE_REPL_PROXY_ENV_V1*/"
+      }
     },
     {
       "file": "webview/assets/async/749749.fcffb33be0.js",
