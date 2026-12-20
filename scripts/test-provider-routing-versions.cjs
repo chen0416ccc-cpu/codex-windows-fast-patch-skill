@@ -1,8 +1,8 @@
 'use strict';
 
 // Optionally pass one or more profile=resources-directory pairs (stock, v1..v8,
-// current). No archives are written. Each supplied input must converge to the
-// same six modules, even when installed from an older two-anchor menu.
+// stale-current, current). No archives are written. Each supplied input must
+// converge to the same six modules, even when installed from an older UI build.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { profiles, readEntry, transform, classify } = require('./patch-provider-routing.cjs');
@@ -16,14 +16,18 @@ const cases = {
   v6: ['v6', 'v4', 'v6', 'v4', 'stock', 'stock'],
   v7: ['v7', 'v7', 'v7', 'v7', 'v7', 'v7'],
   v8: ['v8', 'v8', 'v8', 'v8', 'v8', 'v8'],
+  'stale-current': ['stale-current', 'stale-current', 'stale-current', 'stale-current', 'stale-current', 'stale-current'],
   current: ['current', 'current', 'current', 'current', 'current', 'current']
 };
 const allowed = new Map(Object.entries(cases).map(([name, states]) => [states.join('/'), name]));
 let combinations = 0;
 function matrix(states = []) {
   if (states.length === profiles.length) {
-    const plan = states.map(s => ({ patched: s === 'current', prior: s === 'stock' ? null : s }));
-    assert.equal(classify(plan), allowed.get(states.join('/')) || null);
+    const plan = states.map(s => ({ patched: s === 'current', stale: s === 'stale-current',
+      prior: s === 'stock' || s === 'stale-current' ? null : s }));
+    const expectedProfile = allowed.get(states.join('/')) ||
+      (states.every(s => s === 'current' || s === 'stale-current') && states.includes('stale-current') ? 'stale-current' : null);
+    assert.equal(classify(plan), expectedProfile);
     combinations++;
     return;
   }

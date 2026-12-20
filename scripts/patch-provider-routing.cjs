@@ -25,7 +25,7 @@ const choose = 'await O.W(H,U,[{keyPath:"model_provider",value:e,mergeStrategy:"
 const footer = 'function t4(e){let t,n,r,o,s,i,c,u,d,p,h,m,x,w,y,v,I,b,k,A,C,j=(0,l.c)(84)';
 function sideProfile(file, digest, v7, v8, loader, mapping) {
   const anchor = loader + '.d(t,{},{getSideChatContextMenuItems:function(e,t,' + loader + ')';
-  return { version: 'v9', v8, v7, archive: 'webview.asar', file: 'webview/assets/async/' + file, digest, edits: [
+  return { version: 'v10', v8, v7, archive: 'webview.asar', file: 'webview/assets/async/' + file, digest, edits: [
     [anchor, 'const cwfpSide=' + code(createSideMenu) + '(' + loader + ',' + code(createThreadMenu) +
       ',' + code(routingRequest) + ',' + JSON.stringify(swapIcon) + ');' + anchor],
     [mapping, 'cwfpSide(e,t,' + mapping + ')']
@@ -33,7 +33,7 @@ function sideProfile(file, digest, v7, v8, loader, mapping) {
 }
 const profiles = [
   {
-    version: 'v9', v8: '6dfbef5a3d4ede258904fbe7180d3145eda305b37ffd5c66fed8fdce9257c5dc',
+    version: 'v10', v8: '6dfbef5a3d4ede258904fbe7180d3145eda305b37ffd5c66fed8fdce9257c5dc',
     v7: 'e580cc19c0189f996c1fbfba2c8c8d30983d82e8d9537eb1a11e9acd6c8c866b',
     v6: 'e4dd12f4d145494731e0279b5b2caeeccf91a56c2c8ab6ee10d28f317b1d42be',
     v3: 'd24522b6939e243a175e8458ae24de30670b1e97f041da52b7e42374d2511a0d',
@@ -51,7 +51,7 @@ const profiles = [
     ]
   },
   {
-    version: 'v9', v8: 'd751a9785b1a489682b50924c2f8b756553dd815dba5696de36f22328f5b673e',
+    version: 'v10', v8: 'd751a9785b1a489682b50924c2f8b756553dd815dba5696de36f22328f5b673e',
     v7: '5892c19695c33797a8f1280d260d4dac60dcb8119df9fe021165cf7fc78052bd',
     v4: '75786283e444afafb75d20a36508ccc9597e55cc3b0910a965e9e0311f44a30a',
     priorEdits: 2, v2: 'f2ce92e9dd427b98f197c44a03ccd4a93e4bdfe7fe752e9aaaa002b8fb2e2a53',
@@ -75,7 +75,7 @@ const profiles = [
     ]
   },
   {
-    version: 'v9', v8: '2f07caa2f9d0c00ca3590f249a34411385c357fc2cab7d8ad988c79ef4c1dc58',
+    version: 'v10', v8: '2f07caa2f9d0c00ca3590f249a34411385c357fc2cab7d8ad988c79ef4c1dc58',
     v7: '150e0257f69b315ec232b9e402c62b5c4771e7bf765bfb17a00a813bb1403618',
     v6: '4a9e32bea83f6dbfd200a088b3519c01a3b03ead7370d6797136e02e23202992',
     v5: '206ece9f451258317dd3395de533623182d47bdfbc50bc5fb7aa1f2e2cde6e94',
@@ -98,7 +98,7 @@ const profiles = [
     ]
   },
   {
-    version: 'v9', v8: '1e8f12c1e490a1e06200a354996c0e8b9232e5a096f3d83a7c03c4c144713e2c',
+    version: 'v10', v8: '1e8f12c1e490a1e06200a354996c0e8b9232e5a096f3d83a7c03c4c144713e2c',
     v7: '887cff142466778c9cf9b202e864f25f40de98f5d745b1d03045c6dc02029cac',
     v4: '45645d4168fdc87d8b7c17730887181aec16a7edf9fe5493717ec03d09b58f2a',
     archive: 'webview.asar', file: 'webview/assets/async/903943.a91282598b.js',
@@ -131,7 +131,8 @@ function transform(profile, bytes) {
   const edits = profile.edits.map(([old, value], index) =>
     [old, '/*cwfp-routing-' + version + '-' + index + '*/' + value + '/*cwfp-end-' + index + '*/']);
   const digest = hash(bytes);
-  const patched = original.includes('/*cwfp-routing-' + version + '-');
+  const markedCurrent = original.includes('/*cwfp-routing-' + version + '-');
+  const markedV9 = version === 'v10' && original.includes('/*cwfp-routing-v9-');
   const legacy = digest === profile.legacy;
   const v2 = digest === profile.v2;
   const prior = legacy ? 'v1' : v2 ? 'v2' : digest === profile.v3 ? 'v3' :
@@ -139,7 +140,29 @@ function transform(profile, bytes) {
     digest === profile.v7 ? 'v7' : digest === profile.v8 ? 'v8' : null;
   const count = legacy || v2 ? profile.priorEdits ?? edits.length : edits.length;
   let source = original;
-  if (patched) for (const [old, value] of edits) source = once(source, value, old);
+  let current = false;
+  let stale = false;
+  if (markedCurrent || markedV9) {
+    const markerVersion = markedCurrent ? version : 'v9';
+    assert(!(markedCurrent && markedV9), 'Mixed provider routing marker versions');
+    current = true;
+    for (const [index, [old, value]] of edits.entries()) {
+    // The injected UI is generated from provider-routing-ui.cjs. Its source
+    // can change between skill releases while the surrounding ASAR marker
+    // stays stable. Remove a prior injection by marker boundaries instead of
+    // requiring the current generated function text to match byte for byte.
+    // This keeps an already patched Desktop package upgradeable after a UI
+    // fix, while the stock digest check below still rejects unrelated edits.
+    const start = '/*cwfp-routing-' + markerVersion + '-' + index + '*/';
+    const end = '/*cwfp-end-' + index + '*/';
+    const from = source.indexOf(start), to = source.indexOf(end, from);
+    assert(from >= 0 && to > from, 'Missing current routing boundary');
+    const block = source.slice(from, to + end.length);
+    if (markerVersion !== version || block !== value) current = false;
+    source = once(source, block, old);
+    }
+    if (!current) stale = true;
+  }
   // Only known whole-module digests are eligible. Verify upstream bytes
   // again after unwrapping so third-party edits cannot be discarded.
   if (prior) for (const [index, [old]] of edits.slice(0, count).entries()) {
@@ -148,15 +171,18 @@ function transform(profile, bytes) {
     assert(from >= 0 && to > from, 'Missing legacy routing boundary');
     source = once(source, source.slice(from, to + end.length), old);
   }
+  // Every marked build must restore to the pinned original module before it
+  // can be accepted. This rejects changes outside the injected boundaries
+  // even when the current patch markers and injected text are intact.
   assert.equal(hash(source), profile.digest, 'Unsupported provider routing build or modified module: ' + profile.file);
-  for (const [old, value] of edits) source = once(source, old, value);
-  if (patched) assert(source === original, 'Inconsistent provider routing patch');
+  if (current) source = original;
+  else for (const [old, value] of edits) source = once(source, old, value);
   const type = profile.archive === 'webview.asar' ? 'module' : 'commonjs';
   const checked = spawnSync(process.execPath, ['--check', '--input-type=' + type], {
     input: source, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024
   });
   if (checked.status !== 0) throw Error('Syntax error in ' + profile.file + ': ' + (checked.stderr || checked.error).toString().slice(-900));
-  return { bytes: Buffer.from(source), patched, legacy, v2, prior };
+  return { bytes: Buffer.from(source), patched: current, stale, legacy, v2, prior };
 }
 function readEntry(archive, file) {
   const fd = fs.openSync(archive, 'r');
@@ -175,7 +201,8 @@ function readEntry(archive, file) {
 function classify(plan) {
   if (plan.length !== profiles.length) return null;
   if (plan.every(p => p.patched)) return 'current';
-  const state = plan.map(p => p.patched ? 'current' : p.prior || 'stock').join('/');
+  if (plan.every(p => p.patched || p.stale) && plan.some(p => p.stale)) return 'stale-current';
+  const state = plan.map(p => p.patched ? 'current' : p.stale ? 'stale-current' : p.prior || 'stock').join('/');
   // Match the complete set, including both lazy copies of the side-chat menu.
   return ({
     'stock/stock/stock/stock/stock/stock': 'stock',
@@ -186,7 +213,8 @@ function classify(plan) {
     'v3/v4/v5/v4/stock/stock': 'v5',
     'v6/v4/v6/v4/stock/stock': 'v6',
     'v7/v7/v7/v7/v7/v7': 'v7',
-    'v8/v8/v8/v8/v8/v8': 'v8'
+    'v8/v8/v8/v8/v8/v8': 'v8',
+    'stale-current/stale-current/stale-current/stale-current/stale-current/stale-current': 'stale-current'
   })[state] ?? null;
 }
 function patch(app, destination) {

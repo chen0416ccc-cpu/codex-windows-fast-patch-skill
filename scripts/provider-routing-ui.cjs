@@ -190,13 +190,30 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
     function place(el, target, center) {
       const rect = target.getBoundingClientRect();
       const vw = window.innerWidth, vh = window.innerHeight;
-      const below = vh - rect.bottom - 16, above = rect.top - 16;
-      const topSide = el.offsetHeight > below && above > below;
-      el.style.maxHeight = Math.max(64, topSide ? above : below) + 'px';
-      const x = center ? (rect.left + rect.right - el.offsetWidth) / 2 : rect.right - el.offsetWidth;
-      const y = topSide ? rect.top - el.offsetHeight - 7 : rect.bottom + 7;
-      el.style.left = Math.max(8, Math.min(vw - el.offsetWidth - 8, x)) + 'px';
-      el.style.top = Math.max(8, Math.min(vh - el.offsetHeight - 8, y)) + 'px';
+      const below = Math.max(0, vh - rect.bottom - 8), above = Math.max(0, rect.top - 8);
+      // A popover can report a zero or stale height during the same task as
+      // showPopover(). Use its scroll height as the natural size, then measure
+      // again after applying the available height. This keeps a bottom anchored
+      // picker inside the viewport when the webview lays out asynchronously.
+      const natural = Math.max(el.offsetHeight, el.scrollHeight);
+      const topSide = above > below && natural > below;
+      const available = Math.max(64, Math.min(vh - 16, topSide ? above : below));
+      el.style.maxHeight = available + 'px';
+      const height = Math.min(Math.max(el.offsetHeight, el.scrollHeight), available);
+      const width = el.offsetWidth;
+      const x = center ? (rect.left + rect.right - width) / 2 : rect.right - width;
+      const y = topSide ? rect.top - height - 7 : rect.bottom + 7;
+      el.style.left = Math.max(8, Math.min(vw - width - 8, x)) + 'px';
+      el.style.top = Math.max(8, Math.min(vh - height - 8, y)) + 'px';
+    }
+    function settle(el, target, center) {
+      place(el, target, center);
+      // Chromium can finish top-layer and shadow-root layout after the click
+      // task. Reposition once with final dimensions so the menu is not clipped
+      // at the bottom on the first open.
+      requestAnimationFrame(() => {
+        if (el.isConnected && (el === pop || el === tip)) place(el, target, center);
+      });
     }
     function help(label, text) {
       const b = button('iconBtn help', label + '说明', () => {
@@ -218,7 +235,7 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
         tip.popover = 'manual';
         wrap.append(tip);
         tip.showPopover();
-        place(tip, b, true);
+        settle(tip, b, true);
       }
       b.onpointerenter = e => { if (e.pointerType !== 'touch') show(); };
       b.onfocus = () => { if (b.matches(':focus-visible')) show(); };
@@ -398,7 +415,7 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
           '关闭统一设置，清除' + (data.exceptionCount ? ' ' + data.exceptionCount + ' 条会话的' : '所有') +
           '单独指定。普通会话恢复原提供商，侧边聊天重新跟随主会话。默认提供商不变。'), actions);
         box.showPopover();
-        place(box, reset, false);
+        settle(box, reset, false);
         cancel.focus({ preventScroll: true });
       });
       reset.append(icon('restore', 15), '恢复原有绑定');
@@ -426,7 +443,7 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
         if (!box) return;
         const init = picker(box, false);
         box.showPopover();
-        place(box, pick, false);
+        settle(box, pick, false);
         init();
       });
       pick.id = 'swap';

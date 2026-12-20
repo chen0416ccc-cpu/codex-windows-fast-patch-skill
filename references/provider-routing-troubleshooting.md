@@ -40,6 +40,16 @@ python -I -X utf8 .\scripts\diagnose-provider-routing.py --thread-id $ThreadId -
 
 **选择顺序**　单独固定取指定 ID，固定到原提供商取首次记录的 ID。侧聊选「跟随默认提供商」时，`mode=default` 直接采用当前默认 ID，即使关闭统一也会跟随。没有单独指定的持久侧聊跟随主会话的目标 ID。其余普通会话在统一开启时取当前默认 ID，关闭时取原 ID。若从未接管过，则沿用原绑定。名称只是显示文字，重名时查主机名，再看 ID。同名同域名也可以对应不同的配置。禁用、已删除或受组织管理的目标应停止并请用户另选，不自动转发到其他服务。
 
+## 快速切换列表贴住窗口底部或看起来有重复项
+
+如果设置页靠近窗口底部，旧版快速切换列表可能在第一次展开时仍按未完成布局的高度定位，底部内容会被窗口裁掉。先把窗口拉高或滚动设置页只能暂时绕过这个显示问题，不能作为安装成功的判断。
+
+当前补丁在打开列表时同时测量实际高度、可滚动内容高度以及锚点上下的可用空间。底部空间不够时列表向上展开，内容超过可用区域时在列表内部滚动。打开后的下一帧会再次定位，以覆盖 Chromium、Shadow DOM 和 top layer 的异步布局。回归测试把设置面板固定在短窗口底部，确认弹出框的上下边界都在视口内，并滚动到最后一个提供商检查仍可访问。
+
+如果已经安装过旧版会话提供商补丁，更新器会按 `cwfp-routing-*` 标记拆出旧注入内容，先核对恢复后的模块完整哈希，再写入新版 UI。它不会把旧注入内容当作原始文件，也不会因为 UI 源码变动而误报“已安装”。
+
+名称和地址相同的提供商不是同一项。列表会在需要时显示提供商 ID，例如 `openai · aihub.top · openai-custom` 和 `openai · aihub.top · magpie`。切换前用 ID 区分目标，不要因为显示名称相同就删除或合并配置。删除其中一项可能破坏它自己的模型目录、认证方式或会话绑定。
+
 ## 点选以后仍显示原提供商
 
 第八版只有确认结束的失败会话会立即重载。普通会话只保存策略，目标已经是 B 时再次点同一行还会被忽略。菜单中的「待切换」可能一直持续到下次恢复或发送。第九版区分下面几种情况。
@@ -122,8 +132,8 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1" -Install
 ```
 
-- 使用专项入口 `-OnlyProviderRouting`。脚本按本机已注册程序构建，其他人拿到完整 Skill 即可使用。Node 需支持 `node:sqlite`，Python 需 3.11 以上。SDK 的 `makeappx.exe` 和 `signtool.exe` 需可用并核查微软签名。缺工具时才在获得下载许可后加 `-InstallPrerequisites`。建议用有足够空间的本地短路径作为 `-DataRoot`。不要把其他人已签名的 MSIX、证书或个人备份当成通用发布包。
-- 当前识别 Windows x64 `26.1215.5372` 系列的指定字节。`stock`、`v1` 至 `v8` 可升级，`already-patched` 表示六处均已匹配，无需重装。版本号相同也要比对模块摘要。第九版增加第八版六个完整模块的摘要，并同步扩展安装预演、签名包验证和版本组合测试。第七版更新宿主、会话菜单、两份侧聊菜单，以及设置和左下角菜单中的说明。第六版输入里的设置和左下角菜单仍是 v4。
+- 使用专项入口 `-OnlyProviderRouting`。脚本按本机已注册程序构建，其他人拿到完整 Skill 即可使用。Node 需支持 `node:sqlite`，Python 需 3.11 以上。SDK 的 `makeappx.exe` 和 `signtool.exe` 需可用并核查微软签名。缺工具时使用入口的 `-InstallPrerequisites` 从固定版本 Windows SDK BuildTools 下载配套工具。建议用有足够空间的本地短路径作为 `-DataRoot`。不要把其他人已签名的 MSIX、证书或个人备份当成通用发布包。
+- 当前识别 Windows x64 `26.1215.5372` 系列的指定字节。`stock`、`v1` 至 `v8` 和 `stale-current` 可升级，`already-patched` 表示六处均已匹配，无需重装。`stale-current` 是第九版的注入标记仍在，但 UI 代码需要更新。第十版按完整标记边界拆出第九版注入，再对还原后的原始模块校验 SHA-256，随后写入新版 UI。恢复哈希不匹配就停止。版本号相同也要比对模块摘要。第九版增加第八版六个完整模块的摘要，并同步扩展安装预演、签名包验证和版本组合测试。第七版更新宿主、会话菜单、两份侧聊菜单，以及设置和左下角菜单中的说明。第六版输入里的设置和左下角菜单仍是 v4。
 - 旧版菜单只有两个补丁位置，第五版有三个。先按已知旧摘要和边界还原，再对原始模块校验。遇到 `Unsupported`、`Mixed`、锚点缺失或重复时停止。用对应版本的干净原件核实新旧调用语义、序列化方式、受支持的 RPC 和菜单渲染，再补精确版本与测试。不要只改白名单里的哈希，或把其他补丁覆盖掉。
 - 为测试和正式打包使用不同目录。旧版 `test-asar-integrity.ps1` 收尾时会清理传入目录，共用目录可能导致 MakeAppx 报 `0x80070002`。新版只清理自己创建的子目录。若遇到文件缺失，先核对源程序，重新生成并验证更新包和回退包。
 - 打包前核对 `app.asar` 和 `webview.asar`，检查启动器 `ChatGPT.exe` 的两个完整性记录。更新后核心 `app\resources\codex.exe` 应保持原样。回退包要与部署前程序内容一致，版本号高于更新包。程序回退与会话数据恢复分开处理。自定义索引目录须另外核实备份覆盖范围。
@@ -166,7 +176,7 @@ python -X utf8 .\scripts\test-provider-history.py $lab
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test-provider-routing-deployment.ps1 -TemporaryRoot $lab
 ```
 
-若打包提示找不到 `makeappx.exe`，先查运行目录中的临时 SDK 缓存。安装入口会为每次打包单独设置 `TEMP` 和 `TMP`，上一轮缓存未必可见。使用已核实来源的同版本 x64 工具及配套文件，校验 `makeappx.exe` 和 `signtool.exe` 的 Microsoft Corporation 签名。需要下载时使用入口的 `-InstallPrerequisites` 选项。保留原日志，确认此前没有生成有效包或启动安装器。
+若打包提示找不到 `makeappx.exe`，先查运行目录中的临时 SDK 缓存。安装入口会为每次打包单独设置 `TEMP` 和 `TMP`，上一轮缓存未必可见。使用已核实来源的同版本 x64 工具及配套文件，校验 `makeappx.exe` 和 `signtool.exe` 的 Microsoft Corporation 签名。需要下载时使用入口的 `-InstallPrerequisites` 选项。保留失败日志，确认此前没有生成有效包或启动安装器后再重试。若入口未把 SDK 清理开关传给两个包构建阶段，等正式包与回退包都验证完，再清理本次运行目录下的 SDK 缓存。
 
 有各版本 `resources` 目录时，给 `test-provider-routing-versions.cjs` 追加 `"stock=$stockDir" "v8=$oldDir" "current=$newDir"` 等实际路径。它逐模块验证升级输出一致，改坏一个字节必须拒绝。不传目录只测试版本组合。菜单测试读取并运行包内注入的描述代码。可选的 `test-provider-routing-ui.py` 依赖 Chrome 和 Python Playwright，只验证设置及旧对话框夹具。
 

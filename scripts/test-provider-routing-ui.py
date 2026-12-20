@@ -106,5 +106,35 @@ with sync_playwright() as pw:
     page.evaluate("d.managed=true; window.dispatchEvent(new Event('focus'))")
     assert page.locator('.toggle').is_disabled() and page.locator('.picker').is_disabled()
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+
+    # The settings panel can sit against the bottom edge of a short webview.
+    # Exercise the real quick-switch popover there so a long provider list is
+    # positioned above the anchor and remains reachable inside the viewport.
+    page.set_viewport_size({'width': 768, 'height': 500})
+    page.evaluate('''() => {
+        d.managed = false;
+        const mount = document.querySelector('#mount');
+        mount.style.position = 'fixed';
+        mount.style.left = '12px';
+        mount.style.right = '12px';
+        mount.style.bottom = '0';
+        mount.style.width = '640px';
+        mount.style.maxWidth = 'calc(100vw - 24px)';
+    }''')
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    page.wait_for_timeout(80)
+    page.locator('.row .label').first.click()
+    page.wait_for_timeout(120)
+    popup = page.locator('.popup')
+    assert popup.is_visible()
+    shot('bottomQuick')
+    bounds = popup.bounding_box()
+    assert bounds and bounds['y'] >= 0 and bounds['y'] + bounds['height'] <= 500, bounds
+    titles = popup.locator('.option').evaluate_all('(items) => items.map(item => item.title)')
+    assert any('hub.example' in title and 'hub' in title for title in titles)
+    assert any('hub.example' in title and 'backup' in title for title in titles)
+    popup.locator('.option').last.scroll_into_view_if_needed()
+    assert popup.locator('.option').last.is_visible()
+    page.keyboard.press('Escape')
     print('PASS settings, labels, search, help, independent and unified routing, per-chat choices, restoration and managed mode',root)
     b.close()
