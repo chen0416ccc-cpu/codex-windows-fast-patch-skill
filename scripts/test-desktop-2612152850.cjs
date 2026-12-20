@@ -101,9 +101,13 @@ async function main() {
     assert.equal(desktop.transform(target.source, profile, models).status, 'already-patched');
     assert.equal(desktop.transform(target.source, profile, models, 'model-experience').source, target.source);
     assert.throws(() => desktop.transform(target.input + '\n// drift', profile, models), /Unsupported/);
-    if (profile.proxyOnly) {
-      const proxy = patchSource(target.input).source;
-      assert.equal(desktop.transform(proxy, profile, models).source, target.source);
+    if (target.kinds.includes('proxy-env')) {
+      assert(profile.proxyOnly, 'Missing pinned proxy-only bootstrap');
+      const proxy = patchSource(target.input);
+      assert.equal(proxy.status, 'patched');
+      assert.equal(desktop.restore(proxy.source, profile), target.input);
+      assert.equal(desktop.transform(proxy.source, profile, models).source, target.source);
+      assert.throws(() => desktop.restore(proxy.source + '\n// drift', profile), /Unsupported/);
     }
     for (const {kind, after} of profile.edits) {
       if (kind === 'fast-request') await checkRequest(profile.localFast ? target.input.replace(profile.edits[0].before, after) : target.source);
