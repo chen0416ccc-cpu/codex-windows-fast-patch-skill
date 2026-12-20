@@ -21,6 +21,8 @@ const builds = {
     requests: 7, speed: 'Wm8S', requirements: 'kwco', memo: 'tB0X', errors: true
   }
 };
+// Both builds ship the same pinned rules, network modules and Fast contracts.
+builds['26.1215.5372.0'] = builds['26.1215.4371.0'];
 const published = Symbol('published host state');
 const preference = Symbol('thread speed');
 

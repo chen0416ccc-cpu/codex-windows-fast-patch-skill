@@ -2,6 +2,9 @@
 
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 const {EventEmitter} = require('node:events');
 const {spawnSync} = require('node:child_process');
 const desktop = require('./patch-desktop-261029.cjs');
@@ -9,11 +12,11 @@ const heartbeat = require('./patch-thread-automations.cjs');
 const {patchSource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the extracted original 26.1215.2850.0 or 26.1215.4371.0 Desktop archives');
+assert(root, 'Pass the extracted original 26.1215.2850.0, 26.1215.4371.0 or 26.1215.5372.0 Desktop archives');
 const models = ['fixture-model'];
 const plan = desktop.planFiles(root, models);
-assert(['26.1215.2850.0', '26.1215.4371.0'].includes(plan.version));
-const current = plan.version === '26.1215.4371.0';
+assert(['26.1215.2850.0', '26.1215.4371.0', '26.1215.5372.0'].includes(plan.version));
+const current = plan.version !== '26.1215.2850.0';
 assert.equal(plan.targets.length, 18);
 assert.equal(plan.native.length, 5);
 const layout = desktop.layouts().find(p => p.version === plan.version);
@@ -84,9 +87,17 @@ function checkSharedHost(target) {
 async function main() {
   for (const target of plan.targets) {
     const profile = layout.files.find(p => p.file === target.file);
-    const syntax = spawnSync(process.execPath, ['--check', '--input-type=module'],
-      {input: target.source, encoding: 'utf8', windowsHide: true});
-    assert.equal(syntax.status, 0, syntax.stderr?.slice(-1200));
+    // Check the same bytes as the package dispatcher, without piping multi-MiB chunks via stdin.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-syntax-'));
+    const file = path.join(scratch, 'check.mjs');
+    try {
+      fs.writeFileSync(file, target.source, {flag: 'wx'});
+      const syntax = spawnSync(process.execPath, ['--check', file], {encoding: 'utf8', windowsHide: true});
+      assert.equal(syntax.status, 0, target.file + ': ' + syntax.stderr?.slice(-1200));
+    } finally {
+      fs.rmSync(file, {force: true});
+      fs.rmdirSync(scratch);
+    }
     assert.equal(desktop.transform(target.source, profile, models).status, 'already-patched');
     assert.equal(desktop.transform(target.source, profile, models, 'model-experience').source, target.source);
     assert.throws(() => desktop.transform(target.input + '\n// drift', profile, models), /Unsupported/);
@@ -119,7 +130,7 @@ async function main() {
       }
     }
   }
-  const replay = layout.version === '26.1215.4371.0' ?
+  const replay = current ?
     await require('./test-desktop-fast-replay.cjs').checkReplay(plan, layout, root, models) : undefined;
   const localFast = layout.files.some(p => p.localFast) ?
     await require('./test-desktop-local-fast.cjs').checkLocalGates(layout.version, root) : undefined;

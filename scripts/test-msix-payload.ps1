@@ -42,6 +42,25 @@ function Assert-Fails([scriptblock]$Action, [string]$Pattern) {
   throw "expected failure: $Pattern"
 }
 try {
+  $src = Join-Path $root 'source'
+  $dst = Join-Path $root 'copy'
+  foreach ($dir in @($src, $dst)) {
+    $resource = New-Item -ItemType Directory -Path (Join-Path $dir 'app\resources') -Force
+    [IO.File]::WriteAllText((Join-Path $resource.FullName 'app.asar'), 'app')
+  }
+  Assert-DesktopArchiveCopy $src $dst
+  $webview = Join-Path $dst 'app\resources\webview.asar'
+  [IO.File]::WriteAllText($webview, 'view')
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*Unexpected*webview.asar*'
+  [IO.File]::WriteAllText((Join-Path $src 'app\resources\webview.asar'), 'view')
+  Assert-DesktopArchiveCopy $src $dst
+  [IO.File]::WriteAllText($webview, 'viEw')
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original webview.asar bytes*'
+  Remove-Item -LiteralPath $webview
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original webview.asar bytes*'
+  [IO.File]::WriteAllText((Join-Path $dst 'app\resources\app.asar'), 'aPp')
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original app.asar bytes*'
+
   $valid = New-Fixture 'valid'
   $v = Test-MsixPayload $valid
   if ($v.Files -ne 1 -or $v.Blocks -ne 2) { throw 'valid fixture counts differ' }
@@ -79,7 +98,7 @@ try {
   $script:deploymentFails = $false
   Install-PatchedPackage $valid 'test'
   if ($script:deployments -ne 2) { throw 'valid package did not reach guarded deployment' }
-  Write-Output 'MSIX_PAYLOAD_TESTS_PASSED cases=8'
+  Write-Output 'MSIX_PAYLOAD_TESTS_PASSED cases=14'
 } finally {
   if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

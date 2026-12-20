@@ -72,3 +72,23 @@ function Test-MsixPayload {
     $archive.Dispose()
   }
 }
+
+# Validate fresh copies before patching or signing: the generated block map
+# would otherwise authenticate any corruption introduced by the copy itself.
+function Assert-DesktopArchiveCopy {
+  param([string]$SourceRoot, [string]$DestinationRoot)
+  foreach ($name in @('app.asar', 'webview.asar')) {
+    $relative = 'app\resources\' + $name
+    $src = Join-Path $SourceRoot $relative
+    $dst = Join-Path $DestinationRoot $relative
+    if ($name -eq 'webview.asar' -and -not (Test-Path -LiteralPath $src -PathType Leaf)) {
+      if (Test-Path -LiteralPath $dst) { throw "Unexpected copied archive: $name" }
+      continue
+    }
+    if (-not (Test-Path -LiteralPath $dst -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $src -Algorithm SHA256 -ErrorAction Stop).Hash -cne
+        (Get-FileHash -LiteralPath $dst -Algorithm SHA256 -ErrorAction Stop).Hash) {
+      throw "Package copy does not preserve the original $name bytes."
+    }
+  }
+}
