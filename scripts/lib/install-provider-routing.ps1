@@ -1,0 +1,186 @@
+﻿param(
+  [Parameter(Mandatory=$true)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PlanHash,
+  [Parameter(Mandatory=$true)][ValidatePattern('^[a-f0-9]{32}$')][string]$RunId,
+  [switch]$Install
+)
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$base=$PSScriptRoot
+$dir=Join-Path $base $RunId
+$planPath=Join-Path $dir 'plan.json'
+$statusFile=Join-Path $dir 'status.json'
+$reportFile=Join-Path $dir 'result.md'
+$logFile=Join-Path $dir 'install.log'
+function Fail([string]$Message){throw $Message}
+function Write-Log([string]$Message){
+  try{ [IO.File]::AppendAllText($logFile,((Get-Date -Format 'yyyy-MM-dd HH:mm:ss')+' '+$Message+[Environment]::NewLine),[Text.UTF8Encoding]::new($false)) }catch{}
+}
+function Assert-OrdinaryPath([string]$Path) {
+  $p=[IO.Path]::GetFullPath($Path)
+  if($p -notmatch '^[a-zA-Z]:\\' -or $p.Substring(3).Contains(':')){throw "Invalid local path $p"}
+  if([IO.DriveInfo]::new([IO.Path]::GetPathRoot($p)).DriveType -ne 'Fixed'){throw 'Non-local work directory'}
+  while($p){
+    if((Get-Item -LiteralPath $p -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Unexpected reparse point $p"}
+    $p=Split-Path -Parent $p
+  }
+}
+function Assert-Pinned([string]$Path,[string]$Digest){
+  Assert-OrdinaryPath $Path
+  if((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne $Digest){throw "File has changed: $Path"}
+}
+function Save-Text([string]$Path,[string]$Content){
+  Assert-OrdinaryPath (Split-Path -Parent $Path)
+  $temp=$Path+'.'+[Guid]::NewGuid().ToString('N')+'.part'
+  [IO.File]::WriteAllText($temp,$Content,[Text.UTF8Encoding]::new($true))
+  if(Test-Path -LiteralPath $Path){
+    Assert-OrdinaryPath $Path
+    [IO.File]::Replace($temp,$Path,[System.Management.Automation.Language.NullString]::Value)
+  } else { [IO.File]::Move($temp,$Path) }
+}
+$self=Get-Process -Id $PID
+$state=[ordered]@{run=$RunId;pid=$PID;started=$self.StartTime.ToUniversalTime().ToString('o');session=$self.SessionId;stage='initial';version='';desktopPid=0;coreSeen=$false;windowSeen=$false;error='';updated=''}
+function Checkpoint([string]$Phase,[string]$Text,[switch]$Strict){
+  $state.stage=$Phase
+  $state.updated=(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')
+  Write-Log "$Phase $Text"
+  try{
+    Save-Text $statusFile ($state | ConvertTo-Json -Depth 5)
+    $summary=@('# 会话提供商子菜单安装结果','',('**'+$Text+'**'),'',('最近检查时间为 '+$state.updated+'。'),'',('安装进程编号为 '+$PID+'。'))
+    if($state.version){$summary+=''; $summary+='本次检查到的注册版本为 '+$state.version+'。'}
+    if($state.desktopPid){$summary+=''; $summary+='桌面进程编号为 '+$state.desktopPid+'。'}
+    if($Phase -eq 'installed'){
+      $summary+=''
+      $summary+='已核对桌面启动器、两个资源包和核心文件，完成启动验证。保留已有的统一设置，未批量修改会话或更改默认提供商。'
+      if($state.coreSeen){ $summary+='已观察到这一版随包提供的核心进程。' }
+      $summary+=''
+      $summary+='右键会话，悬停「会话提供商」展开选择。安装检查不包括窗口内操作和真实第三方请求。'
+    }
+    $summary+=''
+    $summary+='如果窗口没有自动恢复，请在安装进程结束后重新打开 Codex，回到原会话发送「继续」。'
+    Save-Text $reportFile ($summary -join [Environment]::NewLine)
+  } catch { Write-Log $_.Exception.Message; if($Strict){throw} }
+}
+function Get-DesktopPackage {
+  $p=Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop | Sort-Object Version -Descending | Select-Object -First 1
+  if(!$p){throw 'Codex package not found'}
+  return $p
+}
+function Assert-SourcePackage{
+  $p=Get-DesktopPackage
+  if($p.PackageFullName -cne $plan.patch.source -or [string]$p.Status -ne 'Ok'){throw 'Installed package changed or is not in a healthy state'}
+  return $p
+}
+function Confirm-InstalledDesktop([object]$Package) {
+  $state.version=[string]$Package.Version
+  $target=($state.version -ceq $plan.patch.version)
+  if ($target) {
+    $index=$plan.patch
+    Checkpoint 'verifying' '已注册会话提供商子菜单，正在核对安装文件并重新启动 Codex。'
+  } else {
+    if($state.version -cne $plan.recovery.version -and $Package.PackageFullName -cne $plan.patch.source){throw 'Unexpected recovered package'}
+    $index=$plan.recovery
+    Checkpoint 'recovering' '正在核对并启动更新前的程序。'
+  }
+  foreach($k in @('app\resources\app.asar','app\resources\webview.asar','app\ChatGPT.exe','app\resources\codex.exe')){
+    if((Get-FileHash -LiteralPath (Join-Path $Package.InstallLocation $k) -Algorithm SHA256).Hash -cne $index.hashes.$k){throw "Installed contents differ for $k"}
+  }
+  $entry=Get-InstalledAppxApplicationEntry -Package $Package
+  Assert-AsarIntegrityConsistent -ExePath $entry.Executable -AppRoot (Join-Path $Package.InstallLocation 'app')
+  $null=Start-InstalledAppxPackage -Package $Package
+  $desktop=Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -TimeoutSeconds 55 -StableSeconds 8
+  $state.desktopPid=$desktop.Id
+  $corePath=Join-Path $Package.InstallLocation 'app\resources\codex.exe'
+  for($n=0;$n -lt 12;$n++){
+    $cores=@(Get-Process -Name codex -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $self.SessionId -and $_.Path -ieq $corePath })
+    $windows=@(Get-Process -Name $entry.ProcessName -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $self.SessionId -and $_.Path -ieq $entry.Executable -and $_.MainWindowHandle -ne 0 })
+    $state.windowSeen=($windows.Count -gt 0)
+    $state.coreSeen=($cores.Count -gt 0)
+    if($state.windowSeen -and $state.coreSeen){break}
+    Start-Sleep -Seconds 1
+  }
+  $desktop=Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -TimeoutSeconds 5 -StableSeconds 3
+  $state.desktopPid=$desktop.Id
+  Write-Log "Installed launch verified: desktop=$($desktop.Id) core=$($state.coreSeen) window=$($state.windowSeen)"
+}
+Assert-Pinned $planPath $PlanHash
+$plan=Get-Content -LiteralPath $planPath -Encoding UTF8 -Raw | ConvertFrom-Json
+Assert-Pinned $PSCommandPath $plan.installer
+if($plan.id -cne $RunId -or !$Install -or (Test-Path -LiteralPath $statusFile)){throw 'Missing install instruction or previously used plan'}
+if((-not (Get-Acl -LiteralPath $base).AreAccessRulesProtected) -or (-not [Environment]::Is64BitProcess)){throw 'Unexpected installation environment'}
+try {
+  Checkpoint 'checking' '正在核对安装权限、签名和恢复包。' -Strict
+  if([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $plan.user -or $self.SessionId -ne $plan.session){throw 'Wrong installer identity or session'}
+  foreach($scope in @('Process','User','Machine')){if([Environment]::GetEnvironmentVariable('CODEX_HOME',$scope)){throw 'Unexpected CODEX_HOME'}}
+  foreach($name in @('msix-safe-install.ps1','asar-integrity.ps1','appx-launch.ps1')){
+    $lib=Join-Path $base "lib\$name"
+    Assert-Pinned $lib $plan.helpers.$name
+    . $lib
+  }
+  if(!(Test-MsixAdministrator)){throw 'Elevation required'}
+  $src=Assert-SourcePackage
+  Assert-MsixExternalExecutor $src
+  $state.version=[string]$src.Version
+  $v=[version]$src.Version
+  if($src.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or $v.ToString(3) -cne '26.1215.5372' -or
+     $plan.patch.version -cne [version]::new($v.Major,$v.Minor,$v.Build,$v.Revision+1).ToString() -or
+     $plan.recovery.version -cne [version]::new($v.Major,$v.Minor,$v.Build,$v.Revision+2).ToString() -or
+     $plan.recovery.source -cne $plan.patch.source -or $plan.patch.signer -cne $plan.recovery.signer){
+    throw 'Inconsistent paired package identity'
+  }
+  foreach($item in @($plan.patch,$plan.recovery)){
+    Assert-Pinned $item.path $item.sha256
+    $preflight=Test-MsixDeploymentPreflight -MsixPath $item.path -PackageName 'OpenAI.Codex'
+    if($preflight.Target.Version.ToString() -cne $item.version -or $preflight.Existing.PackageFullName -cne $src.PackageFullName -or (Get-AuthenticodeSignature -LiteralPath $item.path).SignerCertificate.Thumbprint -cne $item.signer){throw 'MSIX preflight did not match the plan'}
+  }
+  foreach($entry in $plan.snapshots.psobject.Properties){
+    Assert-Pinned (Join-Path $plan.backup $entry.Name) $entry.Value
+  }
+  Write-Log 'Installer lifetime, administrator token, session, source package, backup and both package preflights verified'
+  Checkpoint 'ready' '安装与恢复检查通过，正在等待保存交接记录。' -Strict
+  $deadline=(Get-Date).AddMinutes(8)
+  $gate=Join-Path $dir 'release.json'
+  do{
+    if((Get-Date) -ge $deadline){throw 'No release received before timeout. The current application remains installed.'}
+    Start-Sleep -Milliseconds 600
+  }until(Test-Path -LiteralPath $gate -PathType Leaf)
+  Assert-OrdinaryPath $gate
+  $release=Get-Content -LiteralPath $gate -Encoding UTF8 -Raw | ConvertFrom-Json
+  if($release.planHash -cne $PlanHash -or $release.pid -ne $PID -or $release.started -cne $state.started){throw 'Release mismatch'}
+  $handoff=Join-Path $dir 'handoff.md'
+  Assert-Pinned $handoff $release.handoffHash
+  $src=Assert-SourcePackage
+  Assert-MsixExternalExecutor $src
+  if($plan.snapshots.'config.toml'){
+    Assert-Pinned (Join-Path $env:USERPROFILE '.codex\config.toml') $plan.snapshots.'config.toml'
+  }
+  foreach($item in @($plan.patch,$plan.recovery)){ Assert-Pinned $item.path $item.sha256 }
+  # A first-time MSIX install may need the validated local leaf in TrustedPeople.
+  # Only export the public certificate after both signatures passed and UAC succeeded.
+  $signer=$plan.patch.signer
+  if(!(Test-Path -LiteralPath "Cert:\LocalMachine\TrustedPeople\$signer")){
+    $cert=Get-Item -LiteralPath "Cert:\CurrentUser\My\$signer"
+    if(!$cert.HasPrivateKey -or $cert.Subject -cne $src.Publisher -or $cert.Thumbprint -cne $signer){throw 'Signing identity unavailable'}
+    $store=[Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople','LocalMachine')
+    try {
+      $store.Open([Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+      $store.Add([Security.Cryptography.X509Certificates.X509Certificate2]::new($cert.RawData))
+    } finally { $store.Close() }
+    Write-Log "Added public MSIX signer to LocalMachine TrustedPeople: $signer"
+  }
+  Checkpoint 'deploying' '正在原位更新 Codex，桌面窗口会短暂关闭。' -Strict
+  $outcome=Invoke-RecoverableMsixInstall -MsixPath $plan.patch.path -RecoveryMsixPath $plan.recovery.path -ValidateInstalledPackage {param($installed) Confirm-InstalledDesktop $installed}
+  if($outcome.Success){
+    Checkpoint 'installed' '会话提供商子菜单已安装，Codex 已重新启动。'
+    exit 0
+  }
+  $state.error=[string]$outcome.Error
+  Write-Log $state.error
+  Checkpoint 'recovered' '会话提供商子菜单未安装成功，已确认更新前的程序可以启动。请继续排查安装记录。'
+  exit 2
+} catch {
+  $state.error=$_.Exception.Message
+  Write-Log ($state.error + ' ' + $_.ScriptStackTrace)
+  try{$state.version=[string](Get-DesktopPackage).Version}catch{}
+  Checkpoint 'failed' '安装流程已停止，需查看安装记录后处理。'
+  exit 1
+}

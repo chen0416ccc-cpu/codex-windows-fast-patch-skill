@@ -1,0 +1,189 @@
+'use strict';
+
+// Targeted build only. Preflight every changed module before writing either ASAR.
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const { readHeader, rebuildAsar } = require('./repack-project-archive-asar.cjs');
+const { createProviderRouter } = require('./provider-routing-runtime.cjs');
+const { routingRequest, createRoutingView } = require('./provider-routing-ui.cjs');
+const { verifySelection, refreshProviders, createProviderFooter } = require('./provider-routing-menu.cjs');
+const { createThreadMenu } = require('./provider-routing-thread-menu.cjs');
+const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const code = fn => '(' + fn.toString().replace(/\r\n/g, '\n') + ')';
+const view = code(createRoutingView) + '(' + code(routingRequest) + ')';
+const swapIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5h14m-3.5-3.5L17 6.5 13.5 10M17 13.5H3M6.5 10 3 13.5 6.5 17"/></svg>';
+const settings = 'function ej(e){let t,s,l,x,j,v,_,C,S,A,N,E,L,q,D,W,F,G,B=(0,n.c)(97)';
+const menu = 'null!=e_&&ee.push(e_);let eL=function(e,{isOrbit:t,isArchived:n})';
+const bridge = 'this.clientRequestQueue=new u6({prepareDesktopRequest:this.options.prepareDesktopRequest,prepareRequest:e=>';
+const internal = 'let n=this.options.prepareDesktopRequest?.(e,!1);';
+const response = 'deliverResponse(e,t){var r,n;let i=Date.now(),s=uV(e.id);';
+const choose = 'await O.W(H,U,[{keyPath:"model_provider",value:e,mergeStrategy:"replace"}],f.Q(eC.layers))';
+const footer = 'function t4(e){let t,n,r,o,s,i,c,u,d,p,h,m,x,w,y,v,I,b,k,A,C,j=(0,l.c)(84)';
+const profiles = [
+  {
+    version: 'v6', v3: 'd24522b6939e243a175e8458ae24de30670b1e97f041da52b7e42374d2511a0d',
+    v2: 'aea5dc1880737f05476f3cb97bb889587fa7ed3fbfee03e3d68623bca12e0e7a',
+    legacy: '64006e284aef785281977491c3c61f479e7d05426c29fff60d210d1bca2b2ba8',
+    archive: 'app.asar', file: '.vite/build/app-server-host.js', digest: '6914b5e2925dc216a7c27107c539e025217f12467625d840fd693fdd8b103324',
+    edits: [
+      [bridge, 'this.cwfpRouting=' + code(createProviderRouter) + '(this);' +
+        'this.clientRequestQueue=new u6({prepareDesktopRequest:(e,t)=>{const native=this.options.prepareDesktopRequest?.(e,t);' +
+        'if(!this.cwfpRouting.interested(e))return native;const alive=this.captureRequestLifetime();' +
+        'return Promise.resolve(native??e).then(req=>(alive(),this.cwfpRouting.prepare(req))).then(req=>(alive(),req))},prepareRequest:e=>'],
+      [internal, internal + 'if(!t?.cwfpRoutingInternal&&this.cwfpRouting.interested(e)){const alive=this.captureRequestLifetime();' +
+        'return Promise.resolve(n??e).then(req=>(alive(),this.cwfpRouting.prepare(req))).then(req=>(alive(),this.dispatchInternalRequest(req,t)))}'],
+      [response, response + 'e=this.cwfpRouting.decorate(e);']
+    ]
+  },
+  {
+    version: 'v4', priorEdits: 2, v2: 'f2ce92e9dd427b98f197c44a03ccd4a93e4bdfe7fe752e9aaaa002b8fb2e2a53',
+    legacy: 'ecbd3ae700e0f549d3b31c006c4ea477b8d19bde7bfde38a6b3115d3a7dadd5d',
+    archive: 'webview.asar', file: 'webview/assets/async/269965.804e27143d.js', digest: 'aac3c7523ecdf83f65c94fc64d7271bbf69b9ebae36cc6b10264ed93cc615f99',
+    edits: [
+      [settings, 'const cwfpSettings=' + view + ',cwfpVerify=' + code(verifySelection) +
+        ',cwfpRefresh=' + code(refreshProviders) + ',cwfpRequest=' + code(routingRequest) + ';' +
+        'function CwfpControls(props){return cwfpSettings.policyPanel(props,c)}' +
+        'function CwfpPolicy(props){const [revision,change]=c.useState(0);c.useEffect(()=>{' +
+        'const update=()=>change(n=>n+1);window.addEventListener("cwfp-provider-state-change",update);' +
+        'return()=>window.removeEventListener("cwfp-provider-state-change",update)},[]);' +
+        'return (0,a.jsx)(CwfpControls,props,revision)}' + settings],
+      ['onRestart:E,onTest:L,children:[D,W,F]', 'onRestart:E,onTest:L,children:[U===w.f?(0,a.jsx)(CwfpPolicy,' +
+        '{client:H.get(T.u,U),managed:eA||es,selected:eu,restart:ey,gateways:x,refresh:()=>cwfpRefresh(X,U)}):null,D,W,F]'],
+      // Read the current state inside the memoized callback, without
+      // capturing a stale restart flag from a previous settings render.
+      [choose, 'const cwfpInitial=U===w.f?H.get(T.u,U):null,cwfpPending=!cwfpInitial||H.get(ex,U)||H.get(eh,U)!==eu;' + choose +
+        ';await cwfpVerify({scope:H,host:U,local:w.f,clientKey:T.u,initialClient:cwfpInitial,originalKey:eh,editKey:ex,previous:eu,' +
+        'target:e,before:e_,pending:cwfpPending,readGateways:O.Q,request:cwfpRequest,refresh:cwfpRefresh})']
+    ]
+  },
+  {
+    version: 'v6', v5: '206ece9f451258317dd3395de533623182d47bdfbc50bc5fb7aa1f2e2cde6e94',
+    priorEdits: 2, v2: 'bc15f85625da44fa273ced7b98d71c62da29ceba75c483d0c9ed65bdcd4ab528',
+    legacy: 'd71e45d5497df343f0c0a17328750f9f54bb9ab19f3400d6cc49142b07b6a848',
+    archive: 'webview.asar', file: 'webview/assets/async/986603.48d0b8c64c.js', digest: '20a00b4fdf155da9cb624d66b717ad1ae73be06f972f2541034260d24bc11040',
+    edits: [
+      ['eC=n("kB0c");let ej=', 'eC=n("kB0c");const cwfpRpc=(scope,host)=>scope.get(n("l00C").u,host)?.rpc,' +
+        'cwfpDanger=(scope,text)=>scope.get(n("SGsN").I).danger(text),cwfpMenu=' + code(createThreadMenu) +
+        '(n("PsLZ"),' + code(routingRequest) + '),cwfpSwap=ep.Y(' + JSON.stringify(swapIcon) + ');let ej='],
+      [menu, 'null!=e_&&ee.push(e_);if(C===Z.f&&!j&&!O&&!t.isArchived&&!t.isTeamTaskThread&&t.parentConversationId==null&&' +
+        '"shared"!==e.historyAccess&&"enabled"===t.historyActions&&("sidebar"===o||D))ee.push({id:"cwfp-provider",icon:cwfpSwap,' +
+        'message:l.z({id:"cwfp.thread.provider",defaultMessage:"会话提供商"}),' +
+        'submenu:cwfpMenu.submenu({getRpc:()=>cwfpRpc(r,C),threadId:b,notify:text=>cwfpDanger(r,text)},t.cwfpNative)});' +
+        'let eL=function(e,{isOrbit:t,isArchived:n})'],
+      [',y=[];if("sidebar"===o&&e.isSearch)', ',y=[];if("sidebar"===o&&!e.isRowMenu&&l===Z.f&&!p.isOrbit&&!p.isArchived&&' +
+        '!p.isLegacyWsl&&!p.isTeamTaskThread&&p.parentConversationId==null&&"shared"!==e.historyAccess&&' +
+        'window.showNativeContextMenu&&document.documentElement.dataset.codexWindowChrome!=="application-menu")' +
+        'y.push(cwfpMenu.native(()=>cwfpRpc(t,l),a).then(s=>{p.cwfpNative=s}));if("sidebar"===o&&e.isSearch)']
+    ]
+  },
+  {
+    version: 'v4', archive: 'webview.asar', file: 'webview/assets/async/903943.a91282598b.js',
+    digest: '83e49947f88e1a537e6e79202657736ecedb4c18562e9e9c80b159fd304c2a1a',
+    edits: [
+      [footer, 'const CwfpRows=' + code(createProviderFooter) + '(w,L.m,L.t,' + code(routingRequest) +
+        ',' + code(refreshProviders) + ');function CwfpFooter(){const scope=g.g(ex.u),host=ts.f,' +
+        'client=g._(n("l00C").u,host);return (0,a.jsx)(CwfpRows,{client,host,cache:scope.queryClient,' +
+        'notify:message=>scope.get(q.I).danger(message)})}' + footer],
+      ['usageItems:k,workspaceInviteItem:aW',
+        'usageItems:null!=tA&&tT?(0,a.jsxs)(a.Fragment,{children:[(0,a.jsx)(CwfpFooter,{}),k]}):k,workspaceInviteItem:aW']
+    ]
+  }
+];
+function once(source, needle, replacement) {
+  const first = source.indexOf(needle);
+  assert(first >= 0 && first === source.lastIndexOf(needle), 'Missing or ambiguous provider routing anchor');
+  return source.slice(0, first) + replacement + source.slice(first + needle.length);
+}
+function transform(profile, bytes) {
+  const original = bytes.toString('utf8');
+  // Use independent versions to preserve the verified settings and footer.
+  const version = profile.version;
+  const edits = profile.edits.map(([old, value], index) =>
+    [old, '/*cwfp-routing-' + version + '-' + index + '*/' + value + '/*cwfp-end-' + index + '*/']);
+  const digest = hash(bytes);
+  const patched = original.includes('/*cwfp-routing-' + version + '-');
+  const legacy = digest === profile.legacy;
+  const v2 = digest === profile.v2;
+  const prior = legacy ? 'v1' : v2 ? 'v2' : digest === profile.v3 ? 'v3' : digest === profile.v5 ? 'v5' : null;
+  const count = legacy || v2 ? profile.priorEdits ?? edits.length : edits.length;
+  let source = original;
+  if (patched) for (const [old, value] of edits) source = once(source, value, old);
+  // Only known whole-module digests are eligible. Verify upstream bytes
+  // again after unwrapping so third-party edits cannot be discarded.
+  if (prior) for (const [index, [old]] of edits.slice(0, count).entries()) {
+    const start = '/*cwfp-routing-' + prior + '-' + index + '*/', end = '/*cwfp-end-' + index + '*/';
+    const from = source.indexOf(start), to = source.indexOf(end, from);
+    assert(from >= 0 && to > from, 'Missing legacy routing boundary');
+    source = once(source, source.slice(from, to + end.length), old);
+  }
+  assert.equal(hash(source), profile.digest, 'Unsupported provider routing build or modified module: ' + profile.file);
+  for (const [old, value] of edits) source = once(source, old, value);
+  if (patched) assert(source === original, 'Inconsistent provider routing patch');
+  const type = profile.archive === 'webview.asar' ? 'module' : 'commonjs';
+  const checked = spawnSync(process.execPath, ['--check', '--input-type=' + type], {
+    input: source, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024
+  });
+  if (checked.status !== 0) throw Error('Syntax error in ' + profile.file + ': ' + (checked.stderr || checked.error).toString().slice(-900));
+  return { bytes: Buffer.from(source), patched, legacy, v2, prior };
+}
+function readEntry(archive, file) {
+  const fd = fs.openSync(archive, 'r');
+  try {
+    const { files, dataStart } = readHeader(fd);
+    const entry = files.get(file);
+    assert(entry && !entry.unpacked && entry.offset != null && entry.size < 16 * 1024 * 1024, 'Missing or unsupported module: ' + file);
+    const buffer = Buffer.alloc(entry.size);
+    assert.equal(fs.readSync(fd, buffer, 0, buffer.length, dataStart + Number(entry.offset)), buffer.length);
+    if (entry.integrity?.hash) assert.equal(hash(buffer), entry.integrity.hash, 'Module integrity mismatch');
+    return buffer;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+function classify(plan) {
+  if (plan.length !== 4) return null;
+  if (plan.every(p => p.patched)) return 'current';
+  const state = plan.map(p => p.patched ? 'current' : p.prior || 'stock').join('/');
+  // The tags below identify module revisions, not the package revision.
+  return ({
+    'stock/stock/stock/stock': 'stock',
+    'v1/v1/v1/stock': 'v1',
+    'v2/v2/v2/stock': 'v2',
+    'v3/v2/v2/stock': 'v3',
+    'v3/current/v2/current': 'v4',
+    'v3/current/v5/current': 'v5'
+  })[state] ?? null;
+}
+function patch(app, destination) {
+  assert.equal(path.basename(app), 'app.asar');
+  const root = path.dirname(fs.realpathSync(app));
+  const plan = profiles.map(p => ({ ...p, ...transform(p, readEntry(path.join(root, p.archive), p.file)) }));
+  const from = classify(plan);
+  assert(from, 'Mixed patched and unpatched modules');
+  if (from === 'current') return { status: 'already-patched' };
+  fs.mkdirSync(destination, { recursive: true });
+  const outputDir = fs.realpathSync(destination);
+  assert.notEqual(outputDir.toLowerCase(), root.toLowerCase(), 'Use a separate work directory');
+  const archives = [];
+  for (const archive of ['app.asar', 'webview.asar']) {
+    const output = path.join(outputDir, archive);
+    const updates = new Map(plan.filter(p => p.archive === archive && !p.patched).map(p => [p.file, p.bytes]));
+    const input = path.join(root, archive);
+    let result;
+    if (!updates.size) {
+      fs.copyFileSync(input, output, fs.constants.COPYFILE_EXCL);
+      const fd = fs.openSync(input, 'r');
+      try { result = { files: readHeader(fd).files.size, changed: [] }; }
+      finally { fs.closeSync(fd); }
+    } else result = rebuildAsar(input, updates, output);
+    for (const [file, expected] of updates) assert(readEntry(output, file).equals(expected), 'ASAR readback failed');
+    archives.push({ archive, files: result.files, changed: result.changed });
+  }
+  return { status: 'patched', profile: '26.1215.5372.0', from, archives };
+}
+
+module.exports = { profiles, transform, classify, readEntry, patch };
+if (require.main === module) console.log(JSON.stringify(patch(...process.argv.slice(2))));

@@ -1,6 +1,6 @@
 ---
 name: codex-windows-fast-patch
-description: Reapply and repair Windows Codex Desktop after Store upgrades, including custom provider models hidden by Statsig available_models filtering, the dependent blue-purple Power slider and its Ultra toggle, Fast Mode request/UI gates, locale i18n, plugin UI gates, Chrome/browser_use gates, Goal command gates, Windows Computer Use availability gates and plugin/runtime repair, phone remote-control pairing under third-party/API-key main app usage, Desktop dynamicTools/inputSchema thread-start schema drift, local conversation visibility recovery after model_provider switches, restored-conversation missing-cwd continuation repair, project assignments lost after crash/restart, stale archive-load errors beside loaded chats, ASAR integrity repair, signing/installing patched MSIX packages, SDK cleanup, Fast Mode wire verification, local plugin marketplace registration, and optional custom model_instructions_file setup (the bundled system prompt, also called 听话水).
+description: Repair Windows Codex Desktop after updates, including custom provider models hidden by Statsig available_models filtering, the Power slider and Ultra toggle, Fast Mode request/UI gates, locale i18n, plugin UI gates, Chrome/browser_use gates, Goal command gates, Windows Computer Use availability gates and plugin/runtime repair, phone remote-control pairing under third-party/API-key main app usage, Desktop dynamicTools/inputSchema thread-start schema drift, per-chat provider switching (会话提供商切换), systemError and modelNotFound recovery, standalone provider history sync (统一会话) and visibility recovery, restored-conversation missing-cwd continuation repair, project assignments lost after crash/restart, stale archive-load errors beside loaded chats, ASAR integrity repair, signing/installing patched MSIX packages, SDK cleanup, Fast Mode wire verification, local plugin marketplace registration, and optional model_instructions_file setup (bundled system prompt, 听话水).
 ---
 
 # Codex Windows Fast Patch
@@ -176,7 +176,8 @@ If `install-computer-use-local.ps1 -StrictVerifyOnly` also reports that installe
 - Use the config-rewriter case when a provider switcher rewrites `config.toml` and `codex mcp list` loses `cua_repl`: restore the missing `[plugins."unified-computer-use@openai-bundled"]` table from a backup, preserving current provider settings. Evaluate feature keys with the running CLI's `codex features list` before restoring them. On CLI 0.155.0-alpha.16.4, `computer_use` is stable and on by default, `js_repl` is removed, and native CUA works with no explicit `computer_use` entry and `js_repl = false`; those values alone are not a defect. See the historical config-rewriter case in `references/restriction-debug-cases.md`.
 - Use the Phone Remote Control workflow when the user needs mobile pairing/control, the Connections page hides the phone setup card, the QR dialog spins, remote-control setup jumps to ChatGPT auth, the Allow dialog fails, the phone says the Codex environment version expired, or phone-created turns reach Desktop but send model requests to the wrong API endpoint.
 - Use the Missing inputSchema decision workflow when Codex Desktop cannot create a new conversation or local task and the newest Desktop log reports `method=thread/start` with the phrase `missing field inputSchema`. Do not assume this is always MCP. First compare CLI/app-server smoke tests against Desktop logs and inspect whether Desktop is sending non-null app dynamic tools. If the failure follows a suspect MCP server, isolate MCP. If CLI thread start succeeds while Desktop UI fails and extracted ASAR has `webview\assets\app-server-dynamic-tools-*.js` returning a namespace-wrapped `dynamicTools` object, use the Dynamic Tools Schema workflow. Do not run Phone Remote Control or Computer Use repair for this symptom unless separate evidence points there.
-- Use the Provider History Sync workflow when old conversations disappear from the official Desktop sidebar after the user changes `model_provider`, API account, or provider config, but local `sessions`, `archived_sessions`, or `state_5.sqlite` data still exists. Also use it when the conversations reappear but opening/continuing one fails with `当前工作目录缺失`, `current working directory missing`, or `invalid codex request` caused by a missing historical `cwd`. This workflow is data-layer repair; it does not require third-party recovery tools, does not patch ASAR, and must not modify `config.toml`.
+- Use [Session Provider Routing](#session-provider-routing) to switch the default provider from the sidebar, let existing conversations follow it, pin a provider to one conversation or restore its original provider. This is an opt-in Windows client patch.
+- Use [Provider History Sync](#provider-history-sync) for a one-time 统一会话, missing local conversations after provider changes, or a recovered conversation with `当前工作目录缺失`, `current working directory missing` or `invalid codex request` caused by a missing historical `cwd`. It works independently on an unmodified client and leaves `config.toml` alone.
 - For project assignments lost after crash/restart, or an archive-load error beside loaded chats, read [project and archive state repair](references/project-archive-state.md). Inspect database/global-state/backup evidence before recovering memberships; use the opt-in `-OnlyProjectArchiveState` mode only for supported complete source hashes, then verify persistence after restarting Desktop.
 - Use the targeted bundled marketplace repair when the newest Desktop logs show fewer descriptors than the current package marketplace, or show `not_in_bundled_marketplace_plugin_names` removing a plugin the user had already installed. Descriptor presence means a plugin is available; it does not authorize installing or enabling optional plugins such as `sites`, `latex`, `deep-research`, or `visualize`. This should not trigger a broad repatch or Phone Remote Control workflow. Inspect the complete missing-descriptor predicates and platform support first. The recorded `26.825.6671.0` macOS-only unified CUA and account-authenticated `user-writing` gaps are expected; preserve those boundaries. Supported `26.1007` Code Review and unified CUA discovery predicates instead use the newer optional-entry case in `references/restriction-debug-cases.md`, with `installWhenMissing:false`. Unknown account predicates remain unsupported.
 - If the user asks for Phone Remote Control and ordinary Desktop features in the same repair, patch Phone Remote Control first, then verify Fast Mode/browser/Chrome/Computer Use. If the remote-control MSIX install disturbs Computer Use or Chrome native-host state, immediately run the Computer Use Only workflow and re-run `-StrictVerifyOnly`.
@@ -510,73 +511,58 @@ After installation, verify with the actual Desktop UI or newest Desktop logs. A 
 
 Cleanup policy: successful dynamic-tools script runs delete generated MSIX staging directories, ASAR extracts, script-local `npx` cache, temporary SDK cache under `-OutputRoot`, and installed patched `.msix` artifacts. Use `-KeepWorkDir` only for failed or actively debugged runs.
 
+## Session Provider Routing
+
+For routing errors or upgrade failures, start with the [provider routing troubleshooting guide](references/provider-routing-troubleshooting.md). It includes symptom-specific decisions, the RPC and SQLite state model, failure recovery, package checks and test commands. For an affected chat, run `python -I -X utf8 scripts/diagnose-provider-routing.py --thread-id <UUID>` first. The optional `--include-http` adds timestamps, response codes and a host match when available. If the index or HTTP evidence is newer than the projected turn, compare live turn IDs and completion events before acting on an old error. Confirm actual activity and the current provider separately. Do not replay a message or run a bulk migration to diagnose a single chat.
+
+Use `scripts/start-provider-routing-repair.ps1` for 会话提供商切换, 统一使用默认提供商, or a per-chat provider submenu. It calls `-OnlyProviderRouting` on the user's installed files. The complete skill already includes the UI, routing engine, package checks and recoverable installer. Do not recreate the patch or copy an MSIX from another machine. For one-time offline 统一会话 use [Provider History Sync](#provider-history-sync) instead. Regular repairs omit routing. Start with a preview in 64-bit Windows PowerShell 5.1.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1"
+```
+
+- Supported inputs are stock Windows x64 `26.1215.5372.0` and the hash-pinned v1 through v5 routing releases for this build. v3 fixes SQLite route serialization. v4 adds the footer and verifies manual provider changes before clearing a stale restart prompt. v5 introduced the inline conversation submenu. v6 updates the host and submenu while preserving the verified settings and footer. `scripts/patch-provider-routing.cjs` checks all four module digests, original bytes, anchors, syntax and ASAR readback. An exact match returns `already-patched` and skips deployment. Unknown or mixed builds must stop. Inspect other customizations before replacing a package.
+- Check Node, Python 3.11+ with SQLite and the Windows SDK tools. For an authorized SDK download append `-InstallPrerequisites`. Keep `CODEX_HOME` unset for the Desktop repair. Use `-DataRoot` to select a dedicated local storage directory. Explain that the first install may create a local signing certificate and trust it in the current user stores and LocalMachine TrustedPeople. Confirm permission for those changes and a brief Desktop restart. Check other active work. When authorized, run the command below. It previews again, creates and checks both signed packages, backs up Desktop state and live SQLite files, then requests Windows UAC. The independent worker checks its process ancestry and the plan before closing Desktop. It attempts recovery on deployment or launch failure.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1" -Install
+```
+
+- The output identifies the private run and staging directories. `run-id.txt` names the subdirectory with `plan.json`, `handoff.md`, `status.json`, `install.log` and `result.md`. Inspect the existing status on resume. `installed` means package and process checks passed, `recovered` means prior content was restored or retained, and `failed` requires diagnosis. Verify the registered files, window, policy and thread bindings separately. Never rerun a completed install or share backups, machine certificates or signed packages.
+- Go to **设置 → 模型提供商与网关 → 会话提供商**. 统一使用默认提供商 starts off. The 快速切换默认提供商 selector is always visible. It sets the core default immediately through modelProvider/default/set and checks the active ID. With unification off only new chats follow a changed default. Turning it on makes ordinary, unpinned local chats follow that default on next use. In the bottom-left sidebar menu, hover or click 默认提供商 to select a provider, restore bindings with confirmation or read 切换说明. The 统一使用默认提供商 switch is directly below that row. A local native switch retains its version-checked config write. Clear its prior provider ID only after both the gateway config and current provider agree, with unchanged gateway definitions, requirements and auth mode. Never override pending edits, failed checks or connection test mismatches. For duplicate names, look at the hostname and ID. Help opens on hover, focus or click.
+- Both sidebar and title menus expose 会话提供商 in either mode. Hover or press Right for an inline submenu. A check indicates that the current binding matches the selection. A pending change displays the current provider and `待切换`. A failed chat can retry the selected pending target. Select a provider to pin only this chat, choose the first row to clear its override, or press Escape to dismiss. 固定到原提供商 retains the original across default switches. Pins survive both modes. A v1 paused assignment remains inactive until explicitly selected again. 恢复原有绑定 asks once before turning off unification and clearing all overrides while keeping the default.
+- Explain the privacy impact before enabling changes. Future turns may send prior messages and project context to the new provider. Check that the intended provider supports the selected model. The policy store `<CODEX_HOME>\cwfp-provider-routing-v1.sqlite` saves policy, thread IDs and provider IDs. Preserve it until pending restores have completed. It cannot reconstruct bindings overwritten before its first record, including by an earlier bulk sync.
+- Routing applies to ordinary local Windows conversations. Remote, shared, archived, ephemeral, agent and automation contexts are outside the supported scope. Respect managed provider restrictions. Local ordinary starts and resumes set `thread_unload_delay_secs=0` even when follow is off so later switches can release an idle, unsubscribed conversation promptly. This may cause extra reloads. It does not stop running turns.
+- When a switch is needed on resume, send or queue operations, the host records the original ID, checks the target, verifies inactivity before detaching a loaded thread, checks its path and previous ID in `state_5.sqlite`, updates its binding and verifies the resumed thread. It leaves the rollout to the native core. Running turns keep their provider. Retry after completion if a cross-provider send or queue operation is refused. On a failed switch check the displayed error and original binding before retrying. Automatic rollback can fail after a disconnect.
+- A sticky `systemError` requires a live metadata check via `thread/turns/list` with `limit: 1`, `sortDirection: "desc"` and `itemsView: "notLoaded"`. Require the same terminal turn before detaching, no active flags and an unchanged thread. Fail closed on ambiguous status. A safe menu change rebinds the failed thread immediately without replay. A user retry waits for the same assignment. Run `test-provider-routing-core.cjs` with the installed executable, scratch directory and `--recovery-only` to reproduce the 404 locally. Run `test-provider-routing-versions.cjs` with supplied builds and `test-provider-routing-diagnosis.py` for read-only checks.
+- Report isolated core tests, offline UI fixtures, ASAR preview, actual registered Desktop, visible UI and real provider requests separately. Use three controlled providers, a second conversation, busy handling, restart persistence and restoration. Keep real chats and accounts out of fixtures. `test-provider-routing-thread-menu.cjs` uses the embedded menu and verifies both entry points and native fallback. The optional Chrome/Playwright `test-provider-routing-ui.py` covers settings and the previous dialog fixture only.
+
 ## Provider History Sync
 
-Use this targeted workflow when Codex Desktop local conversations disappear after switching `model_provider`, API account, or provider config, while the actual local history files still exist. The root cause is usually that Codex filters the official sidebar by the active provider bucket; older thread rows and rollout metadata remain under a previous provider.
-
-Also use this workflow for the second-stage failure where recovered conversations are visible in the official sidebar but cannot be continued because Desktop reports the working directory is missing. In that case the provider bucket may already be correct; the durable source of truth can still point at an old `session_meta.payload.cwd` directory that no longer exists.
-
-This workflow uses the verified local-history mechanism directly; it does not install or require external recovery tools. It reads the current provider from `config.toml`, then aligns provider metadata in local history stores:
-
-- `sessions` and `archived_sessions` rollout JSONL first line: `session_meta.payload.model_provider`
-- App SQLite store: `$env:USERPROFILE\.codex\sqlite\state_5.sqlite`
-- Legacy CLI SQLite store: `$env:USERPROFILE\.codex\state_5.sqlite`
-- Missing thread rows from the legacy CLI store into the newer App store when the App store is missing rows that still exist in the legacy store.
-- Missing historical `cwd` directories referenced by rollout first lines, when explicitly requested with `-RepairMissingCwdDirs`.
-
-Important source-of-truth details:
-
-- Codex 26.609+ can rebuild `state_5.sqlite` from rollout JSONL on startup. Treat rollout first-line `session_meta.payload` as durable metadata, not the App SQLite row alone.
-- Do not repair `当前工作目录缺失` by changing only one SQLite store. That can make the UI look fixed until restart, then backfill or rollout reads can reintroduce the old value.
-- Prefer recreating the original missing `cwd` directory as an empty directory before rewriting historical metadata. This keeps the rollout history intact and was verified to fix visible-but-uncontinuable restored conversations.
-
-Before changing anything, run a dry run:
+Keep `scripts/sync-codex-provider-history.ps1` as the independent offline 统一会话 entry point. Use it for a one-time bulk change of provider ID across active and archived local history, including recovery of conversations hidden after a provider switch. No patched client, external recovery tool or additional sidebar is required.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\sync-codex-provider-history.ps1" -DryRun
 ```
 
-Read the dry-run output before selecting the write path:
+1. Check the target ID, both SQLite counts, rollout update counts, read errors, backup space and missing directories. `-CodexHome` defaults to `$env:USERPROFILE\.codex`. The script reads top-level `model_provider` in `config.toml` and defaults to `openai` when absent. Use `-Provider <id>` to specify a different intended ID, including when a profile supplies the default. Use Python 3.11+ for full TOML parsing and install Python `zstandard` for compressed history.
+2. Continuing conversations can disclose history to the target provider. If the optional online policy store warns of follow, pins or pending restores, resolve them first. They can override the bulk change later. The sync never edits that store. Close Desktop, CLI sessions and other writers to this home before writing. Run the same reviewed command without `-DryRun` for an authorized sync.
+3. The script aligns `threads.model_provider` in both `sqlite\state_5.sqlite` and `state_5.sqlite` when present and copies missing legacy threads and supported child rows into the App store. It updates `session_meta.payload.model_provider` and the last applicable `thread_settings_applied` event's `model_provider_id` under `thread_settings` or `settings`. Both matter when rebuilding an index. It scans `sessions` and `archived_sessions`, including multi-frame `.jsonl.zst` and ordinary `.jsonl` files.
+4. Empty or unreadable files block writes by default. Investigate them first. Explicit `-SkipUnreadableRollouts` leaves those files untouched while SQLite rows are still updated. Report skipped files and possible divergence on reindex. A missing compression dependency still blocks compressed history.
+5. If a recovered conversation fails because its historical directory is gone, review `missing rollout cwd dirs before`. Add `-RepairMissingCwdDirs` to recreate the original missing directories. This is still a provider sync. Use `-AllowCwdOutsideUserProfile` only after checking the expected paths. Preserve historical `cwd` and avoid adding workspace roots to `.codex-global-state.json`.
+6. The default backup directory is `<CodexHome>\backups_state\history-sync-agent\<timestamp>-<suffix>`. Use `-BackupRoot` outside both history trees to change it. Keep the original affected files, SQLite backups and `manifest.json` private. On failure, leave writers closed and check both databases and replaced files against that manifest. The script attempts rollback, but separate database commits cannot be atomic together. If recovery is needed, preserve the failed state and restore the matching snapshots as a set, accounting for SQLite WAL files.
+7. Verify `remaining readable rollout updates: 0` and `config.toml sha256 unchanged`, active and archived counts, skipped paths and any remaining missing directories. After restarting Desktop verify sidebar visibility, continuation and project groups. A dry run does not prove these outcomes.
 
-- If it shows mismatched provider buckets, close or stop Codex Desktop and run the sync.
-- If the sidebar already shows recovered conversations but continuing a thread fails with missing working directory, look at `missing rollout cwd dirs before`. If missing cwd entries are listed, use `-RepairMissingCwdDirs`.
-- If the missing cwd paths are outside the current user profile, do not create them by default. Review the paths first; pass `-AllowCwdOutsideUserProfile` only when they are expected local paths.
-
-Provider sync write path:
-
-```powershell
-Get-Process Codex,ChatGPT -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Program Files\WindowsApps\OpenAI.Codex_*\app\Codex.exe' -or $_.Path -like 'C:\Program Files\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe' } | Stop-Process -Force
-powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\sync-codex-provider-history.ps1"
-```
-
-Missing cwd repair path:
+For development, use an isolated work directory, Node with `node:sqlite`, Python with `zstandard` and the matching Desktop core executable. `$WorkRoot` must be a temporary directory and `$CodexExe` the path to the bundled `resources\codex.exe`. Pass the matching `app.asar` to check the Desktop serializer on saved routes, individual selections and restores. The core test loads it automatically when present beside the executable.
 
 ```powershell
-Get-Process Codex,ChatGPT -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\Program Files\WindowsApps\OpenAI.Codex_*\app\Codex.exe' -or $_.Path -like 'C:\Program Files\WindowsApps\OpenAI.Codex_*\app\ChatGPT.exe' } | Stop-Process -Force
-powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\sync-codex-provider-history.ps1" -RepairMissingCwdDirs
+node "$SkillRoot\scripts\test-provider-routing.cjs" "$WorkRoot" (Join-Path (Split-Path -Parent $CodexExe) "app.asar")
+node "$SkillRoot\scripts\test-provider-routing-menu.cjs" (Join-Path (Split-Path -Parent $CodexExe) "app.asar")
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\test-provider-routing-deployment.ps1" -TemporaryRoot "$WorkRoot"
+node "$SkillRoot\scripts\test-provider-routing-thread-menu.cjs" (Join-Path (Split-Path -Parent $CodexExe) "app.asar")
+node "$SkillRoot\scripts\test-provider-routing-core.cjs" "$CodexExe" "$WorkRoot"
+python -X utf8 "$SkillRoot\scripts\test-provider-history.py" "$WorkRoot"
 ```
-
-This creates only the missing directories referenced by rollout first lines. It does not rewrite those `cwd` values, and it still verifies that `config.toml` is unchanged. By default it skips cwd paths outside `$env:USERPROFILE` to avoid creating unexpected roots on other drives or network shares.
-
-Guardrails:
-
-- Do not modify `config.toml`; the script checks the file hash before and after each run and fails if it changes.
-- Do not install or launch external recovery tools for this workflow. The script implements the required local metadata repair directly.
-- Do not patch ASAR or inject a floating session list for this symptom. A separate floating panel can show sessions but is not the official sidebar recovery mechanism and can introduce UI/encoding bugs.
-- Do not sync `.codex-global-state.json` workspace/project roots by default. Doing so can expose many historical `cwd` values as empty project groups in the Desktop sidebar.
-- Do not default to rewriting rollout `cwd` or forcing all missing cwd values to a fallback directory such as `Documents\Codex`. First try restoring the original missing directory path. Rewrite historical `cwd` only as a separately backed-up last resort after directory restoration fails.
-- Backups are written under `$env:USERPROFILE\.codex\backups_state\history-sync-agent\<timestamp>` before SQLite or rollout writes.
-- One unreadable or empty rollout first line may be skipped; treat that as a residual data issue, not a failure if SQLite and readable rollout counts align and the official sidebar shows the expected conversations.
-
-Success criteria:
-
-- The script logs the target provider from the current config.
-- Both App and legacy SQLite stores, when present, report active and archived thread rows under that target provider.
-- Rollout first-line provider counts under `sessions` and `archived_sessions` match the target provider for readable rollouts.
-- `config.toml sha256 unchanged` is logged.
-- Codex Desktop's official sidebar shows the recovered historical conversations after restart.
-- If the symptom was a visible restored conversation that could not continue, `missing rollout cwd dirs after` reports zero or only reviewed/skipped paths, and the affected conversation can send a new turn after Desktop restart.
-- The Projects/workspace area does not gain new empty project groups as a side effect.
 
 ## Important Guardrails
 
@@ -855,5 +841,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\manage-c
 - For phone remote-control device-list login errors, `scripts\refresh-remote-control-auth.py --verify-only` reports `ok: true` against `/backend-api/wham/remote/control/clients`; if the script regenerated auth, the previous `.codex\remote.json` was backed up and `.codex\auth.json` plus `config.toml` were not modified.
 - For phone remote-control repair, separately record Settings/UI, phone pairing, current PID/path-correlated connection logs and a phone-sent turn reaching Desktop. Native 0.166 may log `connected to app-server remote control websocket` rather than the legacy proxy marker; tracing spans can precede message text, so do not require it at the start of the stored body. A user-confirmed connection is real user evidence, not an independently logged handshake or message round trip. Ping/Pong logging is optional. If a phone-sent turn targets the wrong model API endpoint, diagnose that post-pairing configuration separately.
 - For Dynamic Tools Schema repair, the patched ASAR has `webview\assets\app-server-dynamic-tools-*.js` returning flat entries containing `namespace`, `name`, `description`, and `inputSchema` instead of a namespace wrapper object, `node --check` passes for that asset, and actual Desktop new-chat/thread creation no longer logs `missing field inputSchema`.
-- For Provider History Sync, both App and legacy SQLite stores report thread rows under the current provider, readable rollout first lines use the current provider, `config.toml sha256 unchanged` is logged, official Desktop conversations reappear, and no new empty project groups are introduced.
+- For Session Provider Routing, verify the opt-in profile, default per-thread binding, actual destination on follow and pin, safe handling of active turns and restoration on next use. Distinguish installed UI verification from fixture and core tests.
+- For Provider History Sync, verify both existing SQLite stores, readable first lines and latest applicable settings, unchanged config hash, and any skipped files. Confirm the official sidebar, continuation and absence of new empty project groups after restart.
 - `makeappx.exe` and `signtool.exe` are missing again if SDK cleanup was enabled.

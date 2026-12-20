@@ -41,6 +41,7 @@ The one-click repair preserves the runtime launcher when valid `HTTP_PROXY` and 
 | **Unavailable browser access** | In-app browser, Chrome control, and specific authentication-dependency errors with custom providers |
 | **Computer-control failures** | Computer Use / Any App, cross-call window operations, and some Windows 10 screenshot failures |
 | **Broken phone remote control** | Missing entry points, QR codes, pairing, or expired-version errors while retaining third-party API use |
+| **[Conversation provider switching](#switching-providers-and-unifying-history)** | Switch the default provider from the sidebar, let existing chats follow it, or pin a provider to one chat |
 | **Conversation failures** | New-chat `inputSchema` errors, history hidden after provider changes, and missing working directories after recovery |
 | **Configuration management** | Configuration, skill, and marketplace backup/restore |
 | **Configure Tinghuashui (听话水)** | Configure the skill's bundled system-prompt file and `model_instructions_file` |
@@ -144,12 +145,63 @@ If you already use a fork, also compare this project's `main`; checking only the
 
 This updates the repair tool, not Codex Desktop. Ordinary installation, update and local repair do not require users to maintain the repository, push branches or submit PRs. Apply the [PR contribution rules](AGENTS.md#human-directed-pr-contributions) only when a human explicitly asks an agent to prepare, submit or revise a PR to this project, then validate and publish within the requested scope. Without a contribution request, report only the local repair outcome and verification limits.
 
+## Switching providers and unifying history
+
+| Goal | Entry point | When it takes effect |
+| --- | --- | --- |
+| Follow the default provider in existing chats | Bottom-left sidebar menu → `统一使用默认提供商` | On resume or next send |
+| Select a provider for one conversation | Sidebar context menu or title menu → 会话提供商 | Next use, or immediately after a verified terminal error |
+| Align all current history including archives once | Standalone `sync-codex-provider-history.ps1` | Offline bulk update |
+
+**Check trust and model compatibility before switching.** Future turns may send earlier messages and project context to the new provider. Verify IDs even if the names match.
+
+### Switch providers for conversations
+
+You can ask your agent to install the controls with this prompt.
+
+```text
+Use codex-windows-fast-patch to install conversation provider switching.
+Keep my conversations and provider settings. Let me switch the default
+from the sidebar and choose a different provider for an individual chat.
+```
+
+This client patch is optional. Regular repairs leave it out. To install manually, preview the change with the first command. Run the second after authorizing backup, signing, installation and restart.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1"
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1" -Install
+```
+
+The installer supports stock Windows x64 `26.1215.5372.0` and verified earlier provider patches for that build. It uses `-OnlyProviderRouting` and checks SHA-256 for four modules across two ASAR files. It exits if the current patch is already installed and stops on unknown or mixed inputs.
+
+If a failed conversation cannot switch providers, see the [troubleshooting guide in Chinese](references/provider-routing-troubleshooting.md) and its read-only diagnostic script. The client checks that the last turn has ended before reloading a failed conversation. Select a pending target again to retry the switch. The menu never resends a message. Check model compatibility and the current binding before retrying a message once.
+
+Use 64-bit Windows PowerShell 5.1, Node.js with `node:sqlite` support and Python 3.11 or newer. If the Windows SDK packaging tools are missing, add `-InstallPrerequisites` after approving the download. Each machine builds its own update and recovery packages. First use may create and trust a local code signing certificate. Approve the Windows administrator prompt. After saving the configuration and SQLite index backups, an independent installer updates and restarts Desktop. If deployment or startup validation fails, it checks the original installation or attempts recovery. Read `run-id.txt` in the printed run directory to find the subdirectory with `status.json`, `install.log` and `result.md`. Keep all local backups, signing material and packages private.
+
+- Click the name at the bottom left of the sidebar and open 默认提供商 to switch. The unified mode switch is immediately below it. The submenu also offers help and a confirmed restore action.
+- The same controls remain under Settings → Model providers and gateways → 会话提供商. 统一使用默认提供商 starts off. When enabled, ordinary conversations use the current default on next use unless they have an individual override. Turning it off restores the original provider for each unpinned conversation.
+- 快速切换默认提供商 is always visible. A selection applies immediately through modelProvider/default/set. With unification off it affects only new chats. The selector shows the hostname and, when necessary, the ID. Search by name, host or ID when there are more than five providers. Hover over or click a circled question mark for help. Switching between existing local providers from the native three-dot menu needs no restart once both configuration and the active default have been verified. Follow native prompts for gateway edits, authentication changes or inconclusive checks.
+- Right-click the conversation or open its title menu. Hover over 会话提供商 or press Right to open the submenu. A check mark means the selected provider matches the current binding. While a change is pending, the menu shows the current provider above the choices and marks the target `待切换`. Select a provider to pin it for this conversation across mode changes. Escape dismisses without changing anything. The first row clears a pin, following the default when unified and the original provider otherwise. 固定到原提供商 keeps the original even when unified. Switching may share conversation history and project context with the new provider.
+- `恢复原有绑定` turns off follow and clears all overrides. Each conversation is restored on next use and the global default stays unchanged. Keep `<CODEX_HOME>\cwfp-provider-routing-v1.sqlite` for policy, thread IDs and the original provider IDs first recorded by this feature. Recover earlier overwritten bindings from their own backups.
+- Only ordinary local conversations are supported. Running tasks continue. Retry a refused cross-provider send or queue operation after completion. Even with follow disabled, unsubscribed ordinary conversations have a zero-second unload delay and may need to reload when reopened.
+
+### Standalone history sync · Works without a client patch
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\sync-codex-provider-history.ps1" -DryRun
+```
+
+Check the target ID, affected files, read errors and backup space. The default comes from top-level `model_provider` in `config.toml` or `openai` when missing. Override it with `-Provider <ID>`. Resolve warnings about follow, pins or pending restores first to avoid later overrides. Close Desktop, CLI sessions and other writers, then run the reviewed command without `-DryRun`.
+
+The standalone script retains dual-store sync, missing-row migration and optional `-RepairMissingCwdDirs`. It checks the first line and latest applicable settings event in active and archived history. Compressed `.jsonl.zst` files require Python `zstandard`. Corrupt files block writes by default. Explicit skips still allow database updates. Keep the originals, database snapshots and manifest under `<CodexHome>\backups_state\history-sync-agent` private. See [SKILL.md](SKILL.md#provider-history-sync) for recovery and acceptance.
+
 ## Which repairs reinstall Codex
 
 Reinstallation depends on the cause of the problem, not simply on using this skill:
 
 | Repair | Typical approach |
 | --- | --- |
+| Conversation provider switching (`-OnlyProviderRouting`) | Patch and reinstall to add the controls, then switch in place |
 | Fast Mode, Power/Ultra, or models hidden by client-side filtering | Patch the client and reinstall |
 | Language resets or broken client-side Goal / plugin / browser / Any App entry points | Patch the client and reinstall |
 | Phone entry, pairing, or version issues; new-chat `inputSchema` errors | Reinstall when the client or native program needs changes |
