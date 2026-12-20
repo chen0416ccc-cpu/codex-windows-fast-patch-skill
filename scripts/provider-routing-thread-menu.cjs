@@ -10,7 +10,33 @@ function createThreadMenu(React, request) {
   const failure = '会话提供商未能确认，请重新打开菜单查看。';
   // Only display known local reasons. An upstream error can contain private
   // provider fields, full URLs or a stack trace.
+  // Bridge errors may include an RPC prefix, credentials or absolute paths.
+  // Only render fixed local strings. Permanent restrictions have no retry.
+  const blocked = [
+    '子代理会话不支持切换提供商。', '临时会话不支持切换提供商。', '共享会话不支持切换提供商。',
+    '自动化任务不支持切换提供商。', '归档会话请先取消归档。', '此来源的会话不支持切换提供商。',
+    '此类会话不支持切换提供商。', '仅支持本地 Windows 会话。'
+  ];
+  function readFailure(error, fallback = true) {
+    const msg = String(error?.message || '');
+    const reason = blocked.find(text => msg.includes(text));
+    if (reason) return { error: reason, retry: false };
+    for (const [part, text] of [
+      ['无法核实侧边聊天', '无法核实侧聊所属的主会话'],
+      ['会话尚未保存', '会话尚未保存'],
+      ['无法核实会话索引', '无法核实会话索引'],
+      ['无法核实原会话绑定', '无法读取当前提供商'],
+      ['主会话正在切换', '主会话正在切换'],
+      ['本地客户端尚未连接', '客户端尚未连接'],
+      ['未检测到配套', '未检测到会话补丁'],
+      ['策略记录异常', '提供商设置异常'],
+      ['会话状态已变化', '会话状态已变化']
+    ]) if (msg.includes(part)) return { error: text, retry: true };
+    return fallback ? { error: '暂时无法读取提供商', retry: true } : null;
+  }
   function failureReason(error) {
+    const known = readFailure(error, false);
+    if (known) return known.error;
     const msg = String(error?.message || '');
     for (const [part, text] of [
       ['自动恢复未完成', '自动恢复未完成，请重新打开会话，核对当前提供商后重试。'],
@@ -46,9 +72,11 @@ function createThreadMenu(React, request) {
       const badge = checked && pending ? (p ? '待切换' : '不可用') : '';
       return { title, subtitle, checked, badge, retry: !!(checked && pending && data.failed), command, disabled: data.managed || !p };
     }
-    const top = [choice('inherit', follow ? defaultId : original,
-      follow ? '跟随默认提供商' : mode === 'original' ? '取消单独指定' : '使用原提供商')];
-    if (follow || mode === 'original') top.push(choice('original', original, '固定到原提供商'));
+    const top = [data.parentProvider ? choice('inherit', data.parentProvider, '跟随主会话') :
+      choice('inherit', follow ? defaultId : original,
+        follow ? '跟随默认提供商' : mode === 'original' ? '取消单独指定' : '使用原提供商')];
+    if (data.parentProvider) top.push(choice('default', defaultId, '跟随默认提供商'));
+    if (data.parentProvider || follow || mode === 'original') top.push(choice('original', original, '固定到原提供商'));
     const items = providers.map(p => choice('fixed', p.id));
     if (mode === 'fixed' && !byId.has(route.provider)) items.unshift(choice('fixed', route.provider));
     const bound = byId.get(current);
@@ -98,7 +126,7 @@ function createThreadMenu(React, request) {
         const rpc = getRpc();
         const data = await read(rpc, threadId);
         if (live) setState({ ...rows(data), rpc });
-      }).catch(() => { if (live) setState({ error: true }); });
+      }).catch(error => { if (live) setState(readFailure(error)); });
       return () => { live = false; };
     }, [threadId, attempt]);
     function line(row, id, retrying = false) {
@@ -132,10 +160,11 @@ function createThreadMenu(React, request) {
       return wrapped ? React.cloneElement(base, { key: id }, child) : child;
     }
     const note = text => h('div', { role: 'status', className: 'text-tertiary',
-      title: text, style: { ...clip, padding: '6px 9px', fontSize: 13 } }, text);
+      title: text, style: { padding: '6px 9px', fontSize: 13, lineHeight: 1.4,
+        whiteSpace: 'normal', overflowWrap: 'anywhere' } }, text);
     const box = { width: 'min(248px, calc(100vw - 38px))', maxWidth: '100%', minWidth: 0 };
     if (!state || state.error) return h('div', { style: box }, !state ? note('正在读取提供商…') :
-      line({ title: '读取失败，点击重试' }, 'cwfp-retry', true));
+      state.retry ? line({ title: state.error, subtitle: '点击重试' }, 'cwfp-retry', true) : note(state.error));
     return h('div', { style: box },
       state.note ? note(state.note) : null,
       state.top.map((row, i) => line(row, 'cwfp-rule-' + i)),
@@ -153,12 +182,16 @@ function createThreadMenu(React, request) {
         timer = setTimeout(() => resolve(null), 1100);
       })]);
       return data && { ...rows(data), rpc };
-    } catch { return null; } finally { clearTimeout(timer); }
+    } catch (error) { return readFailure(error); } finally { clearTimeout(timer); }
   }
   function submenu(ctx, snapshot) {
     if (snapshot === undefined) return [{ id: 'cwfp-options', ...label('会话提供商'), enabled: false,
       renderWithPresentation: render => h(List, { key: ctx.threadId, render, ctx }) }];
-    if (!snapshot) return [{ id: 'cwfp-unavailable', ...label('读取失败，请重新打开菜单'), enabled: false }];
+    if (!snapshot || snapshot.error) {
+      const text = snapshot?.error || '读取超时';
+      const retry = snapshot?.retry !== false;
+      return [{ id: 'cwfp-unavailable', ...label(retry ? text + '，请重新打开菜单' : text), enabled: false }];
+    }
     const { top, items, note, rpc } = snapshot;
     const options = [...top, ...items].map((row, i) => ({ id: 'cwfp-choice-' + i, type: 'radio',
       ...label([row.badge, row.title, row.subtitle].filter(Boolean).join(' · ')), checked: row.checked && !row.badge, enabled: !row.disabled,

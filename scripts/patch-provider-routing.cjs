@@ -11,6 +11,7 @@ const { createProviderRouter } = require('./provider-routing-runtime.cjs');
 const { routingRequest, createRoutingView } = require('./provider-routing-ui.cjs');
 const { verifySelection, refreshProviders, createProviderFooter } = require('./provider-routing-menu.cjs');
 const { createThreadMenu } = require('./provider-routing-thread-menu.cjs');
+const { createSideMenu } = require('./provider-routing-side-menu.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const code = fn => '(' + fn.toString().replace(/\r\n/g, '\n') + ')';
 const view = code(createRoutingView) + '(' + code(routingRequest) + ')';
@@ -22,9 +23,19 @@ const internal = 'let n=this.options.prepareDesktopRequest?.(e,!1);';
 const response = 'deliverResponse(e,t){var r,n;let i=Date.now(),s=uV(e.id);';
 const choose = 'await O.W(H,U,[{keyPath:"model_provider",value:e,mergeStrategy:"replace"}],f.Q(eC.layers))';
 const footer = 'function t4(e){let t,n,r,o,s,i,c,u,d,p,h,m,x,w,y,v,I,b,k,A,C,j=(0,l.c)(84)';
+function sideProfile(file, digest, v7, loader, mapping) {
+  const anchor = loader + '.d(t,{},{getSideChatContextMenuItems:function(e,t,' + loader + ')';
+  return { version: 'v8', v7, archive: 'webview.asar', file: 'webview/assets/async/' + file, digest, edits: [
+    [anchor, 'const cwfpSide=' + code(createSideMenu) + '(' + loader + ',' + code(createThreadMenu) +
+      ',' + code(routingRequest) + ',' + JSON.stringify(swapIcon) + ');' + anchor],
+    [mapping, 'cwfpSide(e,t,' + mapping + ')']
+  ] };
+}
 const profiles = [
   {
-    version: 'v6', v3: 'd24522b6939e243a175e8458ae24de30670b1e97f041da52b7e42374d2511a0d',
+    version: 'v8', v7: 'e580cc19c0189f996c1fbfba2c8c8d30983d82e8d9537eb1a11e9acd6c8c866b',
+    v6: 'e4dd12f4d145494731e0279b5b2caeeccf91a56c2c8ab6ee10d28f317b1d42be',
+    v3: 'd24522b6939e243a175e8458ae24de30670b1e97f041da52b7e42374d2511a0d',
     v2: 'aea5dc1880737f05476f3cb97bb889587fa7ed3fbfee03e3d68623bca12e0e7a',
     legacy: '64006e284aef785281977491c3c61f479e7d05426c29fff60d210d1bca2b2ba8',
     archive: 'app.asar', file: '.vite/build/app-server-host.js', digest: '6914b5e2925dc216a7c27107c539e025217f12467625d840fd693fdd8b103324',
@@ -39,7 +50,9 @@ const profiles = [
     ]
   },
   {
-    version: 'v4', priorEdits: 2, v2: 'f2ce92e9dd427b98f197c44a03ccd4a93e4bdfe7fe752e9aaaa002b8fb2e2a53',
+    version: 'v8', v7: '5892c19695c33797a8f1280d260d4dac60dcb8119df9fe021165cf7fc78052bd',
+    v4: '75786283e444afafb75d20a36508ccc9597e55cc3b0910a965e9e0311f44a30a',
+    priorEdits: 2, v2: 'f2ce92e9dd427b98f197c44a03ccd4a93e4bdfe7fe752e9aaaa002b8fb2e2a53',
     legacy: 'ecbd3ae700e0f549d3b31c006c4ea477b8d19bde7bfde38a6b3115d3a7dadd5d',
     archive: 'webview.asar', file: 'webview/assets/async/269965.804e27143d.js', digest: 'aac3c7523ecdf83f65c94fc64d7271bbf69b9ebae36cc6b10264ed93cc615f99',
     edits: [
@@ -60,7 +73,9 @@ const profiles = [
     ]
   },
   {
-    version: 'v6', v5: '206ece9f451258317dd3395de533623182d47bdfbc50bc5fb7aa1f2e2cde6e94',
+    version: 'v8', v7: '150e0257f69b315ec232b9e402c62b5c4771e7bf765bfb17a00a813bb1403618',
+    v6: '4a9e32bea83f6dbfd200a088b3519c01a3b03ead7370d6797136e02e23202992',
+    v5: '206ece9f451258317dd3395de533623182d47bdfbc50bc5fb7aa1f2e2cde6e94',
     priorEdits: 2, v2: 'bc15f85625da44fa273ced7b98d71c62da29ceba75c483d0c9ed65bdcd4ab528',
     legacy: 'd71e45d5497df343f0c0a17328750f9f54bb9ab19f3400d6cc49142b07b6a848',
     archive: 'webview.asar', file: 'webview/assets/async/986603.48d0b8c64c.js', digest: '20a00b4fdf155da9cb624d66b717ad1ae73be06f972f2541034260d24bc11040',
@@ -80,7 +95,9 @@ const profiles = [
     ]
   },
   {
-    version: 'v4', archive: 'webview.asar', file: 'webview/assets/async/903943.a91282598b.js',
+    version: 'v8', v7: '887cff142466778c9cf9b202e864f25f40de98f5d745b1d03045c6dc02029cac',
+    v4: '45645d4168fdc87d8b7c17730887181aec16a7edf9fe5493717ec03d09b58f2a',
+    archive: 'webview.asar', file: 'webview/assets/async/903943.a91282598b.js',
     digest: '83e49947f88e1a537e6e79202657736ecedb4c18562e9e9c80b159fd304c2a1a',
     edits: [
       [footer, 'const CwfpRows=' + code(createProviderFooter) + '(w,L.m,L.t,' + code(routingRequest) +
@@ -90,7 +107,11 @@ const profiles = [
       ['usageItems:k,workspaceInviteItem:aW',
         'usageItems:null!=tA&&tT?(0,a.jsxs)(a.Fragment,{children:[(0,a.jsx)(CwfpFooter,{}),k]}):k,workspaceInviteItem:aW']
     ]
-  }
+  },
+  sideProfile('601050.ff5a91bab5.js', 'f0fad089082a120aba6fd5e0982513611500f83a3a92fb95dc378d1d0ad8c323',
+    '42016b4f2bf52eee1690dc2d232d9fda7a08d01e8b303cd4b81fe0041d368a2e', 'a', 'l.map(e=>({...d.d(void 0,e),beforePin:e.beforePin}))'),
+  sideProfile('955083.29c461c0fb.js', 'dfa2700fa5f1fa3358e19119384b0a76f13c4696117f310d36f48a0db332b682',
+    '81f6405cd18fb0e76c61cb7cbeeaed13fa3444528cb9bb1342a7e27786553d8e', 'n', 'i.map(e=>({...o.d(void 0,e),beforePin:e.beforePin}))')
 ];
 function once(source, needle, replacement) {
   const first = source.indexOf(needle);
@@ -99,7 +120,7 @@ function once(source, needle, replacement) {
 }
 function transform(profile, bytes) {
   const original = bytes.toString('utf8');
-  // Use independent versions to preserve the verified settings and footer.
+  // Each module has its own history. The settings and footer stayed at v4 until v7.
   const version = profile.version;
   const edits = profile.edits.map(([old, value], index) =>
     [old, '/*cwfp-routing-' + version + '-' + index + '*/' + value + '/*cwfp-end-' + index + '*/']);
@@ -107,7 +128,9 @@ function transform(profile, bytes) {
   const patched = original.includes('/*cwfp-routing-' + version + '-');
   const legacy = digest === profile.legacy;
   const v2 = digest === profile.v2;
-  const prior = legacy ? 'v1' : v2 ? 'v2' : digest === profile.v3 ? 'v3' : digest === profile.v5 ? 'v5' : null;
+  const prior = legacy ? 'v1' : v2 ? 'v2' : digest === profile.v3 ? 'v3' :
+    digest === profile.v4 ? 'v4' : digest === profile.v5 ? 'v5' : digest === profile.v6 ? 'v6' :
+    digest === profile.v7 ? 'v7' : null;
   const count = legacy || v2 ? profile.priorEdits ?? edits.length : edits.length;
   let source = original;
   if (patched) for (const [old, value] of edits) source = once(source, value, old);
@@ -144,17 +167,19 @@ function readEntry(archive, file) {
   }
 }
 function classify(plan) {
-  if (plan.length !== 4) return null;
+  if (plan.length !== profiles.length) return null;
   if (plan.every(p => p.patched)) return 'current';
   const state = plan.map(p => p.patched ? 'current' : p.prior || 'stock').join('/');
-  // The tags below identify module revisions, not the package revision.
+  // Match the complete set, including both lazy copies of the side-chat menu.
   return ({
-    'stock/stock/stock/stock': 'stock',
-    'v1/v1/v1/stock': 'v1',
-    'v2/v2/v2/stock': 'v2',
-    'v3/v2/v2/stock': 'v3',
-    'v3/current/v2/current': 'v4',
-    'v3/current/v5/current': 'v5'
+    'stock/stock/stock/stock/stock/stock': 'stock',
+    'v1/v1/v1/stock/stock/stock': 'v1',
+    'v2/v2/v2/stock/stock/stock': 'v2',
+    'v3/v2/v2/stock/stock/stock': 'v3',
+    'v3/v4/v2/v4/stock/stock': 'v4',
+    'v3/v4/v5/v4/stock/stock': 'v5',
+    'v6/v4/v6/v4/stock/stock': 'v6',
+    'v7/v7/v7/v7/v7/v7': 'v7'
   })[state] ?? null;
 }
 function patch(app, destination) {

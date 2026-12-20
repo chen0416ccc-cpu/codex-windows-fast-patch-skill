@@ -128,17 +128,16 @@ function New-IntegrityEntry {
 function New-TestAppRoot {
   param([Parameter(Mandatory = $true)][string]$Name)
   $root = Join-Path $TemporaryRoot $Name
-  if (Test-Path -LiteralPath $root) {
-    Get-ChildItem -LiteralPath $root -Recurse -Force -File -ErrorAction SilentlyContinue |
-      ForEach-Object { if ($_.IsReadOnly) { $_.IsReadOnly = $false } }
-    Remove-Item -LiteralPath $root -Recurse -Force
-  }
-  New-Item -ItemType Directory -Force -Path $root | Out-Null
+  New-Item -ItemType Directory -Path $root -ErrorAction Stop | Out-Null
   return $root
 }
 
 New-Item -ItemType Directory -Force -Path $TemporaryRoot | Out-Null
-$TemporaryRoot = (Resolve-Path -LiteralPath $TemporaryRoot).ProviderPath
+# The caller may store other tests or a staged package here. Only own one fresh child.
+$fixtureParent = (Resolve-Path -LiteralPath $TemporaryRoot).ProviderPath
+$fixtureName = 'asar-test-' + [guid]::NewGuid().ToString('N')
+$fixturePath = Join-Path $fixtureParent $fixtureName
+$TemporaryRoot = (New-Item -ItemType Directory -Path $fixturePath -ErrorAction Stop).FullName
 Write-Log "temporary root: $TemporaryRoot"
 
 Write-Log 'case 1: header hash covers the JSON header only, not the pickle size fields'
@@ -286,9 +285,10 @@ if ($CheckInstalledPackage) {
   }
 }
 
-Get-ChildItem -LiteralPath $TemporaryRoot -Recurse -Force -File -ErrorAction SilentlyContinue |
-  ForEach-Object { if ($_.IsReadOnly) { $_.IsReadOnly = $false } }
-Remove-Item -LiteralPath $TemporaryRoot -Recurse -Force -ErrorAction SilentlyContinue
+$fixture = Get-Item -LiteralPath $TemporaryRoot -Force -ErrorAction Stop
+if ($fixture.FullName -ine [IO.Path]::GetFullPath($fixturePath) -or $fixture.Name -cne $fixtureName -or
+    ($fixture.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected ASAR fixture directory' }
+Remove-Item -LiteralPath $fixture.FullName -Recurse -Force -ErrorAction Stop
 
 Write-Host ''
 Write-Host 'ASAR integrity regression passed'

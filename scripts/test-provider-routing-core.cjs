@@ -23,12 +23,15 @@ async function run(exe, scratch, option) {
   Object.assign(env, { CODEX_HOME: home, HOME: path.join(lab, 'profile'), USERPROFILE: path.join(lab, 'profile'),
     TEMP: path.join(lab, 'tmp'), TMP: path.join(lab, 'tmp'), LOCALAPPDATA: path.join(lab, 'local'), APPDATA: path.join(lab, 'appdata'),
     HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: 'localhost,127.0.0.1' });
-  const seen = [];
+  const seen = [], models = new Map(), wireModels = [];
   let rejectNext = false;
   const server = http.createServer((req, res) => {
     req.resume();
     if (!/^\/[abc]\/v1\/responses$/.test(req.url)) return res.writeHead(404).end();
     seen.push(req.url[1]);
+    const index = seen.length - 1, chunks = [];
+    req.on('data', chunk => chunks.push(chunk));
+    req.on('end', () => { wireModels[index] = JSON.parse(Buffer.concat(chunks)).model; });
     if (rejectNext) {
       rejectNext = false;
       res.writeHead(404, { 'Content-Type': 'application/json' });
@@ -99,6 +102,7 @@ async function run(exe, scratch, option) {
       assert.equal(result.status, expectFailure ? 'failed' : 'completed', JSON.stringify(result.error));
       if (expectFailure) assert.equal(result.error?.codexErrorInfo, 'modelNotFound');
       assert.deepEqual(seen.slice(index), [target]);
+      if (models.has(threadId)) assert.equal(wireModels[index], models.get(threadId), 'side model sent over loopback');
       console.log(expectFailure ? 'Expected modelNotFound from' : 'OK turn', target);
     }
     try {
@@ -119,6 +123,194 @@ async function run(exe, scratch, option) {
   }
   try {
     config('a');
+    if (option !== '--recovery-only' && option !== '--side-only') {
+      // A Desktop-created independent chat has an analytics tag even when
+      // it has no spawn parent. Compare it with a normal chat after restart.
+      const pairs = [];
+      await session(async ({ rpc, turn, control }) => {
+        for (const threadSource of ['user', 'agent_created_thread']) {
+          const main = (await rpc('thread/start', { cwd, threadSource, approvalPolicy: 'never', sandbox: 'read-only' })).thread;
+          assert.equal(main.threadSource, threadSource);
+          assert.equal(main.parentThreadId, null);
+          assert.equal(main.attachedToThreadId, null);
+          await turn(main.id, 'a');
+          if (threadSource === 'agent_created_thread') {
+            // A fresh thread must be releasable on its first provider change.
+            await control({ op: 'route', threadId: main.id, mode: 'fixed', provider: 'b' });
+            await turn(main.id, 'b');
+            await control({ op: 'route', threadId: main.id, mode: 'inherit' });
+            await turn(main.id, 'a');
+          }
+          const side = (await rpc('thread/fork', { threadId: main.id, attachToSource: true, threadSource: 'user',
+            excludeTurns: true, model: 'gpt-5.3-codex', modelProvider: 'a' })).thread;
+          assert.equal(side.attachedToThreadId, main.id);
+          models.set(side.id, side.model);
+          pairs.push({ threadSource, main: main.id, side: side.id });
+        }
+        await control({ op: 'policy', follow: true });
+      });
+      await session(async ({ rpc, turn, control }) => {
+        const get = threadId => control({ op: 'get', threadId });
+        const count = seen.length;
+        await control({ op: 'default', provider: 'b' });
+        for (const { threadSource, main, side } of pairs) {
+          const read = (await rpc('thread/read', { threadId: main, includeTurns: false })).thread;
+          assert.equal(read.status.type, 'notLoaded');
+          assert.equal(read.threadSource, threadSource);
+          const data = await get(main);
+          assert.equal(data.current, 'a');
+          assert.equal(data.effectiveId, 'b');
+          assert.equal((await get(side)).parentProvider, 'b');
+        }
+        assert.equal(seen.length, count);
+        for (const { main, side } of pairs) {
+          for (const threadId of [main, side]) {
+            assert.equal((await rpc('thread/resume', { threadId })).thread.modelProvider, 'b');
+            await turn(threadId, 'b');
+          }
+        }
+        const { main, side } = pairs[1];
+        await control({ op: 'route', threadId: main, mode: 'fixed', provider: 'c' });
+        assert.equal((await get(side)).effectiveId, 'c');
+        await turn(side, 'c');
+        assert.equal((await get(main)).current, 'b');
+        const child = (await rpc('thread/fork', { threadId: main, threadSource: 'user', attachToSource: true,
+          excludeTurns: true, modelProvider: 'a' })).thread;
+        assert.equal(child.modelProvider, 'c');
+        await control({ op: 'route', threadId: side, mode: 'default' });
+        await turn(side, 'b');
+        await control({ op: 'route', threadId: side, mode: 'fixed', provider: 'a' });
+        await turn(side, 'a');
+        await turn(main, 'c');
+        assert.equal((await get(pairs[0].main)).effectiveId, 'b');
+      });
+      await session(async ({ rpc, turn, control }) => {
+        const { main, side } = pairs[1];
+        for (const [threadId, expected] of [[side, 'a'], [main, 'c']]) {
+          assert.equal((await rpc('thread/resume', { threadId })).thread.modelProvider, expected);
+          await turn(threadId, expected);
+        }
+        await control({ op: 'restoreAll' });
+        await turn(main, 'a');
+        await turn(side, 'a');
+        const t = (await rpc('thread/read', { threadId: main, includeTurns: false })).thread;
+        assert.equal(t.threadSource, 'agent_created_thread');
+        assert.equal((await control({ op: 'get', threadId: side })).parentProvider, 'a');
+      });
+      assert.deepEqual(seen, ['a', 'a', 'b', 'a', 'b', 'b', 'b', 'b', 'c', 'b', 'a', 'c', 'a', 'c', 'a', 'a']);
+      console.log('PASS agent-created main, ordinary control, cold menu, side, pin, fork, independent default, restart and restore:', seen.join(' → '));
+      if (option === '--created-only') return;
+      home = fs.mkdtempSync(path.join(lab, 'side-'));
+      env.CODEX_HOME = home;
+      config('a');
+      seen.length = 0;
+    }
+    if (option !== '--recovery-only') {
+      let main, first, pinned, byDefault;
+      await session(async ({ rpc, turn, control, start }) => {
+        main = await start();
+        const get = threadId => control({ op: 'get', threadId });
+        const set = (threadId, provider) => control({ op: 'route', threadId, mode: provider ? 'fixed' : 'inherit', provider });
+        async function fork(attachToSource, expected) {
+          const model = attachToSource ? 'gpt-5.3-codex' : 'gpt-5.4';
+          const reply = await rpc('thread/fork', { threadId: main, attachToSource, threadSource: 'user',
+            excludeTurns: true, model, modelProvider: 'a' });
+          assert.equal(reply.thread.attachedToThreadId, attachToSource ? main : null);
+          assert.equal(reply.thread.forkedFromId, main);
+          assert.equal(reply.thread.modelProvider, expected);
+          assert.equal(reply.thread.model, model);
+          if (attachToSource) models.set(reply.thread.id, model);
+          return reply.thread.id;
+        }
+        await turn(main, 'a');
+        first = await fork(true, 'a');
+        await turn(first, 'a');
+        await assert.rejects(control({ op: 'route', threadId: main, mode: 'default' }), /会话策略无效/);
+        await set(main, 'b');
+        const pending = await get(first);
+        assert(!pending.follow && !pending.route && pending.effectiveId === 'b' && pending.parentProvider === 'b');
+        assert.equal(pending.current, 'a');
+        await turn(first, 'b');
+        pinned = await fork(true, 'b');
+        assert.equal((await get(main)).current, 'a', 'source must not be rebound by child');
+        await turn(pinned, 'b');
+        const standalone = await fork(false, 'a');
+        assert.equal((await get(standalone)).parentProvider, undefined);
+        await turn(standalone, 'a');
+        await turn(main, 'b');
+        byDefault = await fork(true, 'b');
+        const independent = await control({ op: 'route', threadId: byDefault, mode: 'default' });
+        assert.equal(independent.route.provider, null);
+        assert.equal(independent.parentProvider, 'b');
+        assert.equal(independent.effectiveId, 'a');
+        assert.equal((await control({ op: 'get' })).exceptionCount, 2);
+        await turn(byDefault, 'a');
+        await set(pinned, 'c');
+        await turn(pinned, 'c');
+        await control({ op: 'policy', follow: true });
+        await control({ op: 'default', provider: 'c' });
+        await turn(byDefault, 'c');
+        await turn(main, 'b');
+        await turn(first, 'b');
+        await set(main);
+        await turn(first, 'c');
+        await control({ op: 'policy', follow: false });
+        await turn(first, 'a');
+        await turn(byDefault, 'c');
+        await turn(pinned, 'c');
+        rejectNext = true;
+        await turn(first, 'a', true);
+        const before = seen.length;
+        await set(main, 'b');
+        assert.equal((await get(first)).effectiveId, 'b');
+        assert.equal(seen.length, before, 'no prompt replay after parent change');
+        await turn(first, 'b');
+        rejectNext = true;
+        await turn(pinned, 'c', true);
+        const count = seen.length;
+        const inherited = await set(pinned);
+        assert.equal(inherited.current, 'b');
+        assert.equal(inherited.parentProvider, 'b');
+        assert.equal(seen.length, count, 'no prompt replay after side menu selection');
+        await turn(pinned, 'b');
+        await set(pinned, 'a');
+        await turn(pinned, 'a');
+        await set(main, 'c');
+        await control({ op: 'default', provider: 'b' });
+        await turn(byDefault, 'b');
+      });
+      await session(async ({ rpc, turn, control }) => {
+        for (const [threadId, expected] of [[first, 'c'], [pinned, 'a'], [byDefault, 'b']]) {
+          const { thread } = await rpc('thread/resume', { threadId, modelProvider: 'b' });
+          assert.equal(thread.attachedToThreadId, main);
+          assert.equal(thread.modelProvider, expected);
+          assert.equal(thread.model, models.get(threadId));
+          await turn(threadId, expected);
+        }
+        await control({ op: 'route', threadId: pinned, mode: 'inherit' });
+        await turn(pinned, 'c');
+        await turn(main, 'c');
+        await control({ op: 'default', provider: 'a' });
+        await turn(byDefault, 'a');
+        const saved = await control({ op: 'get', threadId: byDefault });
+        assert.equal(saved.route.mode, 'default');
+        assert.equal(saved.parentProvider, 'c');
+        await control({ op: 'route', threadId: byDefault, mode: 'inherit' });
+        await turn(byDefault, 'c');
+        await control({ op: 'route', threadId: byDefault, mode: 'default' });
+        await control({ op: 'restoreAll' });
+        await control({ op: 'default', provider: 'b' });
+        await turn(byDefault, 'a');
+        assert.equal((await control({ op: 'get' })).exceptionCount, 0);
+      });
+      console.log('PASS independent default, parent and fixed choices, persistence and restore-all');
+      console.log('PASS attached fork, ordinary fork, pending source, sibling isolation, both modes, 404, no replay and restart:', seen.join(' → '));
+      if (option === '--side-only') return;
+      home = fs.mkdtempSync(path.join(lab, 'recovery-'));
+      env.CODEX_HOME = home;
+      config('a');
+      seen.length = 0;
+    }
     // Regression: V5 stored a valid pin, then rejected every retry because
     // thread.status stayed systemError after a terminal HTTP 404.
     let failedChat;

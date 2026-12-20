@@ -91,6 +91,52 @@ def main():
     assert check()["estimated_target"] == "c"
     fixture(policy, "UPDATE routes SET mode='original';UPDATE policy SET follow=1;")
     assert check()["estimated_target"] == "c"
+    fixture(state / "state_5.sqlite", "ALTER TABLE threads ADD COLUMN attached_thread_parent_id;",
+            ("UPDATE threads SET attached_thread_parent_id=? WHERE id=?", (other, tid)),
+            ("INSERT INTO threads(id,model_provider,archived,title) VALUES(?,?,?,?)", (other, "a", 0, secret)))
+    fixture(policy, "UPDATE policy SET allow_pins=1, follow=0; UPDATE routes SET mode='inherit';",
+            ("INSERT INTO routes VALUES(?,?,?,?)", (other, "a", "fixed", "b")))
+    d = check()
+    assert d["index"]["attached"] and d["estimated_target"] == d["parent_estimated_target"] == "b"
+    fixture(policy, "", ("UPDATE routes SET mode='default' WHERE id=?", (tid,)))
+    d = check()
+    assert d["policy"]["mode"] == "default" and d["estimated_target"] == "a" and d["parent_estimated_target"] == "b"
+    fixture(policy, "", ("UPDATE routes SET mode='fixed',provider='a' WHERE id=?", (tid,)))
+    assert check()["estimated_target"] == "a"
+    fixture(policy, "UPDATE policy SET follow=1; UPDATE routes SET mode='inherit';")
+    assert check()["estimated_target"] == "a"
+    fixture(state / "state_5.sqlite", "", ("UPDATE threads SET attached_thread_parent_id=? WHERE id=?", (tid, other)))
+    d = check()
+    assert "attachment_cycle_or_depth" in d["warnings"] and d["estimated_target"] is None
+    fixture(state / "state_5.sqlite", "", ("DELETE FROM threads WHERE id=?", (other,)))
+    d = check()
+    assert "parent_unavailable" in d["warnings"] and d["estimated_target"] is None
+    print("PASS side chat, parent pin, override, follow, cycle, missing parent and privacy")
+    fixture(state / "state_5.sqlite",
+            "ALTER TABLE threads ADD COLUMN thread_source;ALTER TABLE threads ADD COLUMN source;"
+            "ALTER TABLE threads ADD COLUMN agent_role;ALTER TABLE threads ADD COLUMN agent_nickname;"
+            "ALTER TABLE threads ADD COLUMN agent_path;ALTER TABLE threads ADD COLUMN rollout_path;"
+            "UPDATE threads SET thread_source='agent_created_thread',source='vscode',attached_thread_parent_id=NULL;",
+            ("UPDATE threads SET rollout_path=?", (secret,)))
+    d = check()
+    assert "thread_unverified" in d["warnings"] and d["estimated_target"] is None
+    fixture(state / "state_5.sqlite", "CREATE TABLE thread_spawn_edges(child_thread_id PRIMARY KEY);")
+    d = check()
+    assert d["index"]["kind"] == "agent_created_thread" and d["estimated_target"] == "a"
+    fixture(state / "state_5.sqlite", "", ("INSERT INTO thread_spawn_edges VALUES(?)", (tid,)))
+    d = check()
+    assert "thread_subagent" in d["warnings"] and d["estimated_target"] is None
+    fixture(state / "state_5.sqlite", "DELETE FROM thread_spawn_edges;UPDATE threads SET thread_source='user';",
+            ("UPDATE threads SET attached_thread_parent_id=?", (other,)),
+            ("INSERT INTO threads(id,source,thread_source,model_provider,archived,rollout_path) VALUES(?,?,?,?,?,?)",
+             (other, "vscode", "agent_created_thread", "a", 0, secret)))
+    d = check()
+    assert d["index"]["kind"] == "attached" and d["index"]["parent_kind"] == "agent_created_thread"
+    assert d["parent_estimated_target"] == d["estimated_target"] == "a"
+    fixture(state / "state_5.sqlite", "", ("UPDATE threads SET agent_path=? WHERE id=?", (secret, other)))
+    d = check()
+    assert "parent_unavailable" in d["warnings"] and d["estimated_target"] is None
+    print("PASS agent-created main, parent, spawn exclusion, missing schema and redacted metadata")
     fixture(policy, "DROP TABLE routes;")
     assert check()["estimated_target"] is None
     (root / "config.toml").write_text("[", encoding="utf-8")

@@ -150,6 +150,7 @@ This updates the repair tool, not Codex Desktop. Ordinary installation, update a
 | Goal | Entry point | When it takes effect |
 | --- | --- | --- |
 | Follow the default provider in existing chats | Bottom-left sidebar menu → `统一使用默认提供商` | On resume or next send |
+| Follow the parent or choose a separate provider for a side chat | Right-click the tab, summary row or pinned sidebar entry → 会话提供商 | On creation or next use |
 | Select a provider for one conversation | Sidebar context menu or title menu → 会话提供商 | Next use, or immediately after a verified terminal error |
 | Align all current history including archives once | Standalone `sync-codex-provider-history.ps1` | Offline bulk update |
 
@@ -172,7 +173,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1" -Install
 ```
 
-The installer supports stock Windows x64 `26.1215.5372.0` and verified earlier provider patches for that build. It uses `-OnlyProviderRouting` and checks SHA-256 for four modules across two ASAR files. It exits if the current patch is already installed and stops on unknown or mixed inputs.
+The installer supports stock Windows x64 `26.1215.5372.0` and verified earlier provider patches for that build. It uses `-OnlyProviderRouting` and checks SHA-256 for six modules across two ASAR files. It exits if the current patch is already installed and stops on unknown or mixed inputs.
 
 If a failed conversation cannot switch providers, see the [troubleshooting guide in Chinese](references/provider-routing-troubleshooting.md) and its read-only diagnostic script. The client checks that the last turn has ended before reloading a failed conversation. Select a pending target again to retry the switch. The menu never resends a message. Check model compatibility and the current binding before retrying a message once.
 
@@ -180,10 +181,12 @@ Use 64-bit Windows PowerShell 5.1, Node.js with `node:sqlite` support and Python
 
 - Click the name at the bottom left of the sidebar and open 默认提供商 to switch. The unified mode switch is immediately below it. The submenu also offers help and a confirmed restore action.
 - The same controls remain under Settings → Model providers and gateways → 会话提供商. 统一使用默认提供商 starts off. When enabled, ordinary conversations use the current default on next use unless they have an individual override. Turning it off restores the original provider for each unpinned conversation.
-- 快速切换默认提供商 is always visible. A selection applies immediately through modelProvider/default/set. With unification off it affects only new chats. The selector shows the hostname and, when necessary, the ID. Search by name, host or ID when there are more than five providers. Hover over or click a circled question mark for help. Switching between existing local providers from the native three-dot menu needs no restart once both configuration and the active default have been verified. Follow native prompts for gateway edits, authentication changes or inconclusive checks.
+- 快速切换默认提供商 is always visible. A selection applies immediately through modelProvider/default/set. With unification off it affects new chats and side chats explicitly following the default. The selector shows the hostname and, when necessary, the ID. Search by name, host or ID when there are more than five providers. Hover over or click a circled question mark for help. Switching between existing local providers from the native three-dot menu needs no restart once both configuration and the active default have been verified. Follow native prompts for gateway edits, authentication changes or inconclusive checks.
 - Right-click the conversation or open its title menu. Hover over 会话提供商 or press Right to open the submenu. A check mark means the selected provider matches the current binding. While a change is pending, the menu shows the current provider above the choices and marks the target `待切换`. Select a provider to pin it for this conversation across mode changes. Escape dismisses without changing anything. The first row clears a pin, following the default when unified and the original provider otherwise. 固定到原提供商 keeps the original even when unified. Switching may share conversation history and project context with the new provider.
-- `恢复原有绑定` turns off follow and clears all overrides. Each conversation is restored on next use and the global default stays unchanged. Keep `<CODEX_HOME>\cwfp-provider-routing-v1.sqlite` for policy, thread IDs and the original provider IDs first recorded by this feature. Recover earlier overwritten bindings from their own backups.
-- Only ordinary local conversations are supported. Running tasks continue. Retry a refused cross-provider send or queue operation after completion. Even with follow disabled, unsubscribed ordinary conversations have a zero-second unload delay and may need to reload when reopened.
+- **Saved side chats follow the parent conversation by default.** Open 会话提供商 from the tab, summary row or pinned sidebar entry. If the parent is pinned to B and the default changes from A to C, 跟随主会话 keeps using B and 跟随默认提供商 switches from A to C. Choosing a provider directly pins only this side chat. These choices remain effective with unification turned off. All three menus share one rule. Check that the selected model works with the target provider.
+- `恢复原有绑定` turns off follow and clears all overrides. Ordinary conversations return to their original provider on next use, side chats follow their parent again and the global default stays unchanged. Keep `<CODEX_HOME>\cwfp-provider-routing-v1.sqlite` for policy, thread IDs and the original provider IDs first recorded by this feature. Recover earlier overwritten bindings from their own backups.
+- **Saved standalone conversations created by an agent** support unified routing, individual provider selection and both side chat follow modes. See [source checks](references/provider-routing-troubleshooting.md#独立会话显示读取失败) for menu errors.
+- The feature supports ordinary local conversations and saved local side chats. Running tasks continue. Retry a refused cross-provider send or queue operation after completion. Even with follow disabled, unsubscribed ordinary conversations have a zero-second unload delay and may need to reload when reopened.
 
 ### Standalone history sync · Works without a client patch
 

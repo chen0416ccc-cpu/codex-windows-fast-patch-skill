@@ -84,25 +84,86 @@ def inspect(home, tid, sqlite_home=None, include_http=False):
             issues.append("unreadable_or_schema_changed:" + name)
             return None
 
+    owners = []
+
     def binding(db):
         fields = {row[1] for row in db.execute("PRAGMA table_info(threads)")}
-        cols = ["model_provider"] + [f for f in ("model", "archived", "updated_at") if f in fields]
+        cols = ["model_provider"] + [f for f in (
+            "model", "archived", "updated_at", "attached_thread_parent_id", "thread_source", "source",
+            "agent_nickname", "agent_role", "agent_path", "rollout_path") if f in fields]
+
+        def classify(record, thread_id):
+            # Summarize only known tags. Do not emit IDs, paths or free-form agent metadata.
+            tag = record.get("thread_source")
+            if record.get("archived"):
+                return "archived"
+            if tag == "subagent" or record.get("agent_role") or record.get("agent_nickname") or record.get("agent_path") is not None:
+                return "subagent"
+            if "source" in fields and record["source"] not in ("vscode", "cli", "appServer"):
+                return "unsupported"
+            if tag == "agent_created_thread":
+                required = {"rollout_path", "archived", "attached_thread_parent_id", "agent_nickname", "agent_role", "agent_path", "source"}
+                if not required.issubset(fields) or not record.get("rollout_path") or record.get("archived") != 0:
+                    return "unverified"
+                if record.get("attached_thread_parent_id") is not None:
+                    return "unsupported"
+                if not any(column[1] == "child_thread_id" for column in db.execute("PRAGMA table_info(thread_spawn_edges)")):
+                    return "unverified"
+                if db.execute("SELECT 1 FROM thread_spawn_edges WHERE child_thread_id=?", (thread_id,)).fetchone():
+                    return "subagent"
+                return "agent_created_thread"
+            if tag not in (None, "user"):
+                return "unsupported"
+            if record.get("attached_thread_parent_id") is not None:
+                return "attached" if tag == "user" or "thread_source" not in fields else "unsupported"
+            return "ordinary"
+
+        blocked = {"archived", "subagent", "unsupported", "unverified"}
         row = db.execute("SELECT " + ",".join(cols) + " FROM threads WHERE id=?", (tid,)).fetchone()
         if not row:
             issues.append("thread_not_in_index")
             return None
         values = dict(row)
-        return {"provider": identifier(values["model_provider"]), "model": identifier(values.get("model")),
+        kind = classify(values, tid)
+        parent_kind = None
+        if kind in blocked:
+            issues.append("thread_" + kind)
+        # Follow only explicit ownership. Never disclose parent IDs, titles or messages.
+        owner = values.get("attached_thread_parent_id")
+        attached = owner is not None
+        seen = {tid}
+        while owner is not None:
+            if not isinstance(owner, str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", owner):
+                issues.append("invalid_attachment")
+                break
+            if owner in seen or len(owners) >= 8:
+                issues.append("attachment_cycle_or_depth")
+                break
+            seen.add(owner)
+            parent = db.execute("SELECT " + ",".join(cols) + " FROM threads WHERE id=?", (owner,)).fetchone()
+            if not parent or dict(parent).get("archived") or not identifier(parent["model_provider"]):
+                issues.append("parent_unavailable")
+                break
+            owner_kind = classify(dict(parent), owner)
+            if parent_kind is None:
+                parent_kind = owner_kind
+            if owner_kind in blocked:
+                issues.append("parent_unavailable")
+                break
+            owners.append((owner, parent["model_provider"]))
+            owner = parent["attached_thread_parent_id"]
+        return {"kind": kind, "parent_kind": parent_kind,
+                "attached": attached, "provider": identifier(values["model_provider"]), "model": identifier(values.get("model")),
                 "updated_utc": stamp(values.get("updated_at")),
                 "archived": bool(values["archived"]) if "archived" in values else None}
 
-    def strategy(db):
+    def strategy(db, thread_id):
         p = db.execute("SELECT follow,allow_pins FROM policy WHERE singleton=1").fetchone()
-        row = db.execute("SELECT original,mode,provider FROM routes WHERE id=?", (tid,)).fetchone()
+        row = db.execute("SELECT original,mode,provider FROM routes WHERE id=?", (thread_id,)).fetchone()
         if not p or p[0] not in (0, 1) or p[1] not in (0, 1):
             raise ValueError()
         orig, mode, pin = tuple(row) if row else (None, "inherit", None)
-        if mode not in ("fixed", "original", "inherit") or (row and not identifier(orig)) or (
+        if mode not in ("fixed", "original", "inherit", "default") or (row and not identifier(orig)) or (
                 mode == "fixed" and not identifier(pin)):
             raise ValueError()
         if mode == "fixed" and not p[1]:
@@ -121,17 +182,40 @@ def inspect(home, tid, sqlite_home=None, include_http=False):
         return {"id": identifier(row[0]), "status": status, "started_utc": stamp(row[2]),
                 "completed_utc": stamp(row[3]), "error_category": category(row[4])}
 
-    thread = out["index"] = read(root, "state_5.sqlite", binding)
-    policy = out["policy"] = read(home, "cwfp-provider-routing-v1.sqlite", strategy)
-    current = (thread or {}).get("provider")
-    target = None
-    if current and policy:
+    def estimate(policy, current, parent=None):
+        if not policy or not current:
+            return None
+        if policy["mode"] == "default":
+            return default if parent else None
         if policy["mode"] == "fixed":
-            target = policy["pin"]
-        elif policy["mode"] == "original" or not policy["follow"]:
-            target = policy["original"] or current
-        else:
-            target = default
+            return policy["pin"]
+        if policy["mode"] == "original":
+            return policy["original"]
+        if parent is not None:
+            return parent
+        return default if policy["follow"] else policy["original"] or current
+
+    def policies(db):
+        parent = None
+        for owner, provider in reversed(owners):
+            parent = estimate(strategy(db, owner), provider, parent)
+            if parent is None:
+                raise ValueError()
+        return strategy(db, tid), parent
+
+    thread = out["index"] = read(root, "state_5.sqlite", binding)
+    current = (thread or {}).get("provider")
+    policy, parent = read(home, "cwfp-provider-routing-v1.sqlite", policies) or (None, None)
+    out["policy"] = policy
+    if (thread or {}).get("attached"):
+        if any(issue in issues for issue in ("invalid_attachment", "attachment_cycle_or_depth", "parent_unavailable")):
+            parent = None
+        out["parent_estimated_target"] = parent
+        target = estimate(policy, current, parent) if parent else None
+    else:
+        target = estimate(policy, current)
+    if any(issue.startswith("thread_") for issue in issues):
+        target = None
     out["estimated_target"] = target
     out["binding_differs"] = current != target if current and target else None
     if target and target != "openai" and isinstance(custom, dict) and target not in custom:

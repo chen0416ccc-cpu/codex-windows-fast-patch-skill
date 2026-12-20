@@ -49,8 +49,8 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
       strokeWidth: 1.55, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, h('path', { d: paths[key] }));
   }
   const privacy = '续聊时，相关历史和项目上下文可能会发给新提供商。';
-  const followHelp = '开启后，未单独指定的本机会话下次使用时跟随默认提供商。关闭后各用各的。' + privacy;
-  const quickHelp = '选择后立即生效。正在运行的任务和单独指定的会话保留原选择。';
+  const followHelp = '开启后，未单独指定的普通会话跟随默认提供商。关闭后各用原提供商。侧边聊天默认跟随主会话，也可右键选择跟随默认提供商或固定到某一家。' + privacy;
+  const quickHelp = '切换后，跟随默认提供商的会话下次使用时生效。运行中的任务和固定到某一家的会话保持不变。';
   const clip = { display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
   return function ProviderFooter({ client, cache, host, notify }) {
     const rpc = client?.rpc;
@@ -117,7 +117,7 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
     let content;
     if (panel === 'confirm') {
       content = h(React.Fragment, null,
-        note('关闭统一，' + (count ? '清除 ' + count + ' 条单独指定，' : '') + '会话下次使用时恢复原提供商。默认提供商不变。'),
+        note('关闭统一，' + (count ? '清除 ' + count + ' 条单独指定，' : '') + '普通会话恢复原提供商，侧边聊天重新跟随主会话。默认提供商不变。'),
         h(Menu.Separator), item('取消', () => setPanel('list')),
         item('确认恢复', () => save({ op: 'restoreAll' }), { leftIcon: icon('undo'), disabled: !canRestore }));
     } else if (panel === 'help') {

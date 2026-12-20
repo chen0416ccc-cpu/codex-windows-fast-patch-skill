@@ -4,17 +4,71 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { profiles, transform, classify, readEntry } = require('./patch-provider-routing.cjs');
 
+// Exercise the installed tab strip, summary and pinned sidebar adapters on
+// synthetic state. Only run the narrowly hashed snippets from this build.
+function sideSurfaces(archive, mod, scope, summary) {
+  const read = file => readEntry(path.join(path.dirname(archive), 'webview.asar'), 'webview/assets/async/' + file).toString();
+  const part = (text, left, right, digest) => {
+    const i = text.indexOf(left), j = text.indexOf(right, i);
+    assert(i >= 0 && i === text.lastIndexOf(left) && j > i);
+    const body = text.slice(i, j);
+    assert.equal(require('node:crypto').createHash('sha256').update(body).digest('hex'), digest);
+    return body;
+  };
+  const tabs = read('749749.f56c6e8c76.js');
+  const pins = read('542412.b1f606efa5.js');
+  assert(pins.includes('h6=n("zwGh")') && tabs.includes('zwGh:(function(e,t,n){n.d(t,{w:()=>O,B:()=>S})'));
+  assert(summary.includes('r6=n("hy81")'));
+  const menu = part(tabs, 'function S({scope:e,controller:t,onBeginRename:r,tab:a,placement:o="tab-strip"', 'let O=l.Y({pin:',
+    '116e29425984cc05cd1e842b3360ab2d220f1211c8de50773e53f0cfbc8e77dd');
+  const tabItems = part(read('272254.713eec41b3.js'), 'getContextMenuItems:(e,{content:t},{tab:a})=>{if("side-conversation"', ',getId:',
+    '4a9635c751b61d02847436d0e2ed13d67e85924a2946737a3ce11f321130a8e6');
+  const row = part(summary, 'getMenuItems:()=>r6.getSideChatContextMenuItems(m,u.key,d)', '}',
+    'd799729097f64c036972fe363ac158e9ee1e67013af0656db9b25b008e0a8146');
+  const pinItems = part(pins, 'd=async()=>{et();let e=await function(e,t,n){let a=e.get(fe.J,t)', ',R[6]=ea',
+    'f58d14c30223af25944425ebe99d4b123b8bab5bb85830d854f4a7d9b2a58d83');
+  const loader = id => { assert.equal(id, 'hy81'); return mod; };
+  loader.e = async id => assert.equal(id, 601050);
+  const content = { kind: 'side-conversation', persistent: true, conversationId: 'side', hostId: 'local' };
+  const tabType = new Function('n', 'return ({kind:"side",' + tabItems + '})')(loader);
+  const tab = { title: 'test', tabId: 'tab', props: { content }, tabType, renderPanel: () => {} };
+  const controller = { presentedTabById$: 'presented', tabs$: 'tabs' };
+  const pin = { tabId: tab.tabId, tabKind: tabType.kind };
+  let attached = true;
+  const inner = { get(key, id) {
+    if (key === 'presented') return id === tab.tabId ? tab : null;
+    if (key === 'tabs') return [tab];
+    if (key === 'enabled') return true;
+    if (key === 'workspace') return inner;
+    if (key === 'suspended' || key === 'transfer') return false;
+    return scope.get(key, id);
+  } };
+  const outer = { get(key) { return { pin, workspace: inner, ids: attached ? ['pinned'] : [] }[key]; } };
+  const build = (src, env) => new Function(...Object.keys(env), src)(...Object.values(env));
+  const canUse = { k: () => () => true };
+  const top = build(menu + '; return S', { T: canUse, s: () => (items, f) => [items.filter(f), items.filter(x => !f(x))],
+    f: { F: 'enabled' }, y: { W: 'workspace' }, E: { z: () => attached }, I: { t: 'transfer' },
+    A: { U: () => true, n: () => true }, h: {}, O: {}, u: {}, l: { z: x => x } });
+  const pinned = build('let ' + pinItems + '; return d', { et: () => {}, G: outer, M: 'pinned', V: () => {},
+    h4: { _: 'suspended' }, h5: { I: 'workspace' }, h6: { B: top, w: {} }, h7: canUse, h8: { I: controller },
+    h9: { Z: 'ids' }, fe: { J: 'pin' }, eB: {}, ea: () => {} });
+  const saved = build('return ({' + row + '}).getMenuItems', { r6: mod, m: inner, d: tab.title,
+    u: { key: { hostId: content.hostId, threadId: content.conversationId } } });
+  return { strip: () => top({ scope: inner, controller, tab }), saved, pinned, unpin: () => { attached = false; } };
+}
+
 async function test(archive) {
   const plan = profiles.map(p => transform(p, readEntry(path.join(path.dirname(archive), p.archive), p.file)));
   const from = classify(plan);
   assert(from);
   const source = plan[2].bytes.toString();
-  const edit = i => source.split('/*cwfp-routing-v6-' + i + '*/')[1].split('/*cwfp-end-' + i + '*/')[0];
+  const edit = i => source.split('/*cwfp-routing-' + profiles[2].version + '-' + i + '*/')[1].split('/*cwfp-end-' + i + '*/')[0];
   assert(!source.includes('openProviderDialog') && !source.includes('showModal'));
   const choices = edit(0).slice(edit(0).indexOf('const cwfpRpc'), edit(0).indexOf(';let ej='));
   const add = edit(1).slice(edit(1).indexOf('if(C==='), edit(1).indexOf('let eL'));
   const factory = new Function('n', 'ep', 'l', 'Z', choices + ';return {api:cwfpMenu,items:({r,t,j,O,o,C,e,D,b})=>{const ee=[];' + add + 'return ee}}');
-  const React = { createElement: (type, props) => ({ type, props }) };
+  const React = { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
+    cloneElement: (node, props, ...children) => React.createElement(node.type, { ...node.props, ...props }, ...children) };
   const { api, items } = factory(id => ({ PsLZ: React, l00C: { u: 'rpc' }, SGsN: { I: 'notice' } })[id],
     { Y: () => 'swap' }, { z: x => x }, { f: 'local' });
   const calls = [], notices = [];
@@ -31,7 +85,8 @@ async function test(archive) {
     if (fail) throw Error(String(fail));
     if (cmd.op === 'route') {
       data.route = { mode: cmd.mode, original: 'a', provider: cmd.provider };
-      data.effectiveId = cmd.mode === 'fixed' ? cmd.provider : cmd.mode === 'original' || !data.follow ? 'a' : 'b';
+      data.effectiveId = cmd.mode === 'fixed' ? cmd.provider : cmd.mode === 'original' ? 'a' :
+        cmd.mode === 'default' ? data.defaultId : data.parentProvider || (data.follow ? 'b' : 'a');
     }
     return { __cwfpRouting: structuredClone(data) };
   } };
@@ -95,6 +150,59 @@ async function test(archive) {
   assert.equal((await open())[0].enabled, false);
   assert.equal(data.defaultId, 'b');
   assert.equal(data.follow, false);
+  // Mount the actual inline items with synthetic hooks. Native and React
+  // paths both redact unknown RPC content. Only a transient error retries.
+  const mount = async () => {
+    const states = [], effects = [];
+    let index = 0;
+    Object.assign(React, {
+      useState(value) {
+        const i = index++;
+        if (!(i in states)) states[i] = value;
+        return [states[i], update => { states[i] = typeof update === 'function' ? update(states[i]) : update; }];
+      },
+      useRef: () => ({ current: null }), useLayoutEffect() {}, useEffect: effect => effects.push(effect)
+    });
+    const list = descriptor.renderWithPresentation(opts => React.createElement('item', opts));
+    const render = () => { index = 0; effects.length = 0; return list.type(list.props); };
+    const cycle = async () => {
+      render();
+      const dispose = effects[0]();
+      await new Promise(resolve => setImmediate(resolve));
+      dispose();
+      return render().props.children;
+    };
+    return { first: (await cycle())[0], cycle };
+  };
+  for (const [msg, visible, canRetry] of [
+    ['子代理会话不支持切换提供商。', '子代理会话不支持切换提供商。', false],
+    ['自动化任务不支持切换提供商。', '自动化任务不支持切换提供商。', false],
+    ['归档会话请先取消归档。', '归档会话请先取消归档。', false],
+    ['无法核实侧边聊天与主会话的关联', '无法核实侧聊所属的主会话', true],
+    ['无法核实会话索引', '无法核实会话索引', true],
+    ['upstream failure', '暂时无法读取提供商', true]
+  ]) {
+    fail = 'RPC: ' + msg + ' https://redacted.invalid/?token=never';
+    const native = (await open())[0];
+    assert(!native.enabled);
+    assert.equal(native.messageValues.label, visible + (canRetry ? '，请重新打开菜单' : ''));
+    const { first, cycle } = await mount();
+    assert(!JSON.stringify(first).includes('redacted'));
+    if (canRetry) {
+      assert.equal(first.props['aria-label'], visible + ' · 点击重试');
+      fail = false;
+      let prevented = false;
+      first.props.onSelect({ preventDefault() { prevented = true; } });
+      assert(prevented);
+      const result = await cycle();
+      assert(result[1].some(item => item.props.textValue === '使用原提供商'));
+    } else {
+      assert.equal(first.props.role, 'status');
+      assert.equal(first.props.title, visible);
+      assert.equal(first.props.onSelect, undefined);
+    }
+  }
+  console.log('PASS native and inline read errors, restricted rows, safe labels and successful in-place retry');
   fail = false;
   data.failed = true;
   data.route = { mode: 'fixed', original: 'a', provider: 'b' };
@@ -115,6 +223,98 @@ async function test(archive) {
   assert(applied && !applied.messageValues.label.includes('待切换'));
   await applied.onSelect();
   assert.equal(changes, 5);
+  // Load the two complete hy81 factories. Both the argument shadowing the
+  // loader and the existing item mapping matter to actual menu dispatch.
+  for (const bundle of plan.slice(4)) {
+    const text = bundle.bytes.toString();
+    const start = text.indexOf('hy81(e,t,');
+    const end = text.indexOf('/*cwfp-end-1*/}})}', start);
+    assert(start > 0 && end > start);
+    const module = new Function('return ({' + text.slice(start, end + '/*cwfp-end-1*/}})}'.length) + '}).hy81')();
+    const mod = {}, previous = [];
+    const requireChunk = key => ({
+      PsLZ: React, l00C: { u: 'rpc' }, SGsN: { I: 'notice' }, kfGJ: { f: 'local' }, ISAq: { Y: x => x },
+      Wm8S: { z: x => x }, bVeK: { k: 'archive' }, WoQ8: { x: 'delete' }, kB0c: { t: { archiveThread: {} } },
+      QEW4: { d: (_, item) => item }, R8kj: { a: (_, key, { displayTitle }) => previous.push([key.threadId, displayTitle]),
+        m: () => previous.push('archive'), F: () => previous.push('delete') }
+    })[key];
+    requireChunk.d = (exports, _, map) => Object.assign(exports, map);
+    module({}, mod, requireChunk);
+    const get = (hostId = 'local') => mod.getSideChatContextMenuItems(r, { hostId, threadId: 'side' }, 'Side');
+    const ids = items => items.map(x => x.id);
+    const upstream = ['rename-thread', 'lifecycle-separator', 'archive-thread', 'delete-thread'];
+    assert.deepEqual(ids(get('remote')), upstream);
+    const rows = get();
+    assert.deepEqual(ids(rows), ['rename-thread', 'cwfp-provider', ...upstream.slice(1)]);
+    assert(rows[1].beforePin && rows[1].icon.includes('<svg'));
+    assert.equal(rows[1].message.defaultMessage, '会话提供商');
+    assert.equal(rows[1].submenu[0].renderWithPresentation(() => {}).props.ctx.threadId, 'side');
+    for (const i of [0, 3, 4]) rows[i].onSelect();
+    assert.deepEqual(previous, [['side', 'Side'], 'archive', 'delete']);
+    Object.assign(data, { current: 'a', follow: false, defaultId: 'a', route: null, parentProvider: 'b', effectiveId: 'b' });
+    window.showNativeContextMenu = () => {};
+    const baseline = calls.length;
+    const native = async () => (await get())[1].submenu;
+    const pending = await native();
+    assert.match(checked(pending), /待切换.*跟随主会话.*beta.test/);
+    assert.match(pending[0].messageValues.label, /当前使用.*alpha.test/);
+    assert.equal(pending[0].renderWithPresentation(() => {}).props.ctx.threadId, 'side');
+    await pending.find(x => x.messageValues?.label.endsWith('beta.test · c')).onSelect();
+    assert.equal(data.effectiveId, 'c');
+    const fixed = await native();
+    assert.match(checked(fixed), /beta.test · c$/);
+    await fixed.find(x => x.id === 'cwfp-choice-0').onSelect();
+    assert.equal(data.effectiveId, 'b');
+    data.current = 'b';
+    assert.match(checked(await native()), /^跟随主会话/);
+    assert.equal(data.defaultId, 'a');
+    assert.deepEqual(calls.slice(baseline).filter(c => c.op === 'route'), [
+      { op: 'route', mode: 'fixed', threadId: 'side', provider: 'c' },
+      { op: 'route', mode: 'inherit', threadId: 'side' }
+    ]);
+    assert(calls.slice(baseline).every(c => c.threadId === 'side'));
+    fail = true;
+    const unavailable = await get();
+    assert.equal(unavailable[1].submenu[0].enabled, false);
+    assert.deepEqual(ids(unavailable), ids(rows));
+    fail = false;
+    const surfaces = sideSurfaces(archive, mod, r, plan[5].bytes.toString());
+    const entry = rows => {
+      const entries = rows.filter(x => x.id === 'cwfp-provider');
+      assert.equal(entries.length, 1);
+      return entries[0].submenu;
+    };
+    const strip = await surfaces.strip();
+    assert.deepEqual(ids(strip).slice(0, 3), ['rename-thread', 'cwfp-provider', 'pin-content-tab']);
+    assert(ids(strip).includes('close-tab'));
+    const firstCall = calls.length;
+    await entry(strip).find(x => x.messageValues?.label.endsWith('beta.test · c')).onSelect();
+    const saved = await surfaces.saved();
+    assert.deepEqual(ids(saved), ids(rows));
+    assert.match(checked(entry(saved)), /beta.test · c$/);
+    await entry(saved).find(x => x.id === 'cwfp-choice-1').onSelect();
+    const pin = await surfaces.pinned();
+    assert.deepEqual(ids(pin).slice(0, 4), ['unpin-content-tab', 'unpin-separator', 'rename-thread', 'cwfp-provider']);
+    assert(ids(pin).includes('close-tab') && !ids(pin).includes('pin-content-tab'));
+    assert.match(checked(entry(pin)), /跟随默认提供商.*alpha.test/);
+    data.defaultId = 'b';
+    data.effectiveId = 'b';
+    assert.match(checked(entry(await surfaces.saved())), /^跟随默认提供商.*beta.test/);
+    await entry(pin).find(x => x.id === 'cwfp-choice-2').onSelect();
+    assert.match(checked(entry(await surfaces.saved())), /固定到原提供商/);
+    await entry(pin).find(x => x.id === 'cwfp-choice-0').onSelect();
+    assert.match(checked(entry(await surfaces.strip())), /^跟随主会话/);
+    assert(calls.slice(firstCall).every(x => x.threadId === 'side'));
+    assert.deepEqual(calls.slice(firstCall).filter(x => x.op === 'route').map(x => x.mode), ['fixed', 'default', 'original', 'inherit']);
+    delete window.showNativeContextMenu;
+    for (const openMenu of [surfaces.strip, surfaces.saved, surfaces.pinned]) {
+      assert.equal(entry(await openMenu())[0].renderWithPresentation(() => {}).props.ctx.threadId, 'side');
+    }
+    surfaces.unpin();
+    assert.deepEqual(ids(await surfaces.pinned()), ['unpin-content-tab']);
+    console.log('PASS tab strip → summary → pinned sidebar → tab strip, same side id, native and in-app menus');
+  }
+  console.log('PASS both side-chat bundles, inline/native, original actions, pending, pin, inherit, remote guard and fallback');
   console.log('PASS ' + from + ': conversation submenu, host guards, unique check, native fallback, pins, retry and write scope');
 }
 

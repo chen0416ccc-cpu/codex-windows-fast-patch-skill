@@ -1,19 +1,21 @@
 'use strict';
 
-// Optionally pass one or more profile=resources-directory pairs (stock, v1..v5,
+// Optionally pass one or more profile=resources-directory pairs (stock, v1..v7,
 // current). No archives are written. Each supplied input must converge to the
-// same four modules, even when installed from an older two-anchor menu.
+// same six modules, even when installed from an older two-anchor menu.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { profiles, readEntry, transform, classify } = require('./patch-provider-routing.cjs');
 const cases = {
-  stock: ['stock', 'stock', 'stock', 'stock'],
-  v1: ['v1', 'v1', 'v1', 'stock'],
-  v2: ['v2', 'v2', 'v2', 'stock'],
-  v3: ['v3', 'v2', 'v2', 'stock'],
-  v4: ['v3', 'current', 'v2', 'current'],
-  v5: ['v3', 'current', 'v5', 'current'],
-  current: ['current', 'current', 'current', 'current']
+  stock: ['stock', 'stock', 'stock', 'stock', 'stock', 'stock'],
+  v1: ['v1', 'v1', 'v1', 'stock', 'stock', 'stock'],
+  v2: ['v2', 'v2', 'v2', 'stock', 'stock', 'stock'],
+  v3: ['v3', 'v2', 'v2', 'stock', 'stock', 'stock'],
+  v4: ['v3', 'v4', 'v2', 'v4', 'stock', 'stock'],
+  v5: ['v3', 'v4', 'v5', 'v4', 'stock', 'stock'],
+  v6: ['v6', 'v4', 'v6', 'v4', 'stock', 'stock'],
+  v7: ['v7', 'v7', 'v7', 'v7', 'v7', 'v7'],
+  current: ['current', 'current', 'current', 'current', 'current', 'current']
 };
 const allowed = new Map(Object.entries(cases).map(([name, states]) => [states.join('/'), name]));
 let combinations = 0;
@@ -47,5 +49,5 @@ for (const pair of process.argv.slice(2)) {
   const bytes = plan.map(p => p.bytes);
   if (expected) bytes.forEach((b, i) => assert(b.equals(expected[i]), 'Mismatched module ' + profiles[i].file));
   expected = bytes;
-  console.log('PASS', name, '4 modules and 4 mutation checks');
+  console.log('PASS', name, '6 modules and 6 mutation checks');
 }

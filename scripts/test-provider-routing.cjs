@@ -45,13 +45,19 @@ async function exercise(home, serialize) {
   const id = randomUUID();
   const rollout = path.join(home, 'rollout-' + id + '.jsonl');
   const db = new DatabaseSync(path.join(home, 'state_5.sqlite'));
-  db.exec('CREATE TABLE threads(id TEXT PRIMARY KEY,model_provider TEXT,archived INTEGER,rollout_path TEXT)');
-  db.prepare("INSERT INTO threads VALUES(?,'a',0,?)").run(id, rollout);
+  db.exec('CREATE TABLE threads(id TEXT PRIMARY KEY,model_provider TEXT,archived INTEGER,rollout_path TEXT,attached_thread_parent_id TEXT)');
+  db.prepare("INSERT INTO threads VALUES(?,'a',0,?,NULL)").run(id, rollout);
+  db.exec("ALTER TABLE threads ADD COLUMN source TEXT DEFAULT 'vscode';" +
+    "ALTER TABLE threads ADD COLUMN thread_source TEXT DEFAULT 'user';" +
+    'ALTER TABLE threads ADD COLUMN agent_role TEXT;ALTER TABLE threads ADD COLUMN agent_nickname TEXT;' +
+    'ALTER TABLE threads ADD COLUMN agent_path TEXT;CREATE TABLE thread_spawn_edges(child_thread_id TEXT PRIMARY KEY)');
   const provider = () => db.prepare('SELECT model_provider FROM threads').get().model_provider;
   const list = { canChangeDefault: true, defaultProviderId: 'b',
     data: ['a', 'b'].map(id => ({ id, name: 'Same', baseUrl: 'https://same.test:8443/private/' + id + '?ignored', settings: { private: 'must stay local' } })) };
   const thread = { id, path: rollout, source: 'vscode', threadSource: 'user' };
   const calls = [];
+  const parents = new Map();
+  let lastResume, onParent;
   let active = false, loaded = true, failResume = false, retired = false;
   let forcedStatus, flags = [], turnReads = 0, afterRead;
   let lastTurn = () => ({ id: 'one', status: 'failed' });
@@ -75,6 +81,13 @@ async function exercise(home, serialize) {
           result = { status: 'ok' };
           break;
         case 'thread/read':
+          if (p.threadId !== id) {
+            const parent = parents.get(p.threadId);
+            if (!parent) throw Error('private parent data');
+            result = { thread: { ...parent } };
+            onParent?.();
+            break;
+          }
           result = { thread: { ...thread, modelProvider: provider(),
             status: { type: active ? 'active' : forcedStatus || (loaded ? 'idle' : 'notLoaded'), activeFlags: flags } } };
           break;
@@ -98,11 +111,12 @@ async function exercise(home, serialize) {
             if (failResume && (p.modelProvider === 'b' || failResume === 'both')) {
               throw Error('resume failed: https://redacted.invalid/?token=never');
             }
+            lastResume = p;
             forcedStatus = undefined;
             assert.equal(provider(), p.modelProvider);
             loaded = true;
           }
-          result = opts?.cwfpRoutingInternal ? { thread: { id, modelProvider: provider() } } : p;
+          result = opts?.cwfpRoutingInternal ? { thread: { ...thread, modelProvider: provider() } } : p;
           break;
         default: result = p;
       }
@@ -156,7 +170,7 @@ async function exercise(home, serialize) {
   for (const set of [host.sharedThreadIds, host.subagentThreadIds]) {
     set.add(id);
     assert.equal(await queue(user), user);
-    await assert.rejects(control({ op: 'get', threadId: id }), /普通会话/);
+    await assert.rejects(control({ op: 'get', threadId: id }), set === host.sharedThreadIds ? /共享会话/ : /子代理/);
     set.clear();
   }
   for (const key of ['parentThreadId', 'attachedToThreadId', 'agentRole', 'ephemeral', 'archived']) {
@@ -164,11 +178,63 @@ async function exercise(home, serialize) {
     assert.equal(await queue(user), user);
     delete thread[key];
   }
+  const fresh = { threadSource: 'agent_created_thread', modelProvider: 'a', config: { model: 'm' } };
+  assert.deepEqual(await internal('thread/start', fresh), { ...fresh, config: { model: 'm', thread_unload_delay_secs: 0 } });
   for (const params of [{ ephemeral: true }, { threadSource: 'automation' }, { history: [] },
+    { ...fresh, parentThreadId: randomUUID() }, { ...fresh, ephemeral: true }, { ...fresh, agentRole: 'worker' },
+    { ...fresh, attachedToThreadId: id }, { ...fresh, turnTrigger: 'automation_cron' },
     { responsesapiClientMetadata: { source: 'automation_heartbeat' } }, { turnTrigger: 'automation_cron_test' }]) {
     const ignored = req('thread/start', params);
     assert.equal(await queue(ignored), ignored);
   }
+  const readOne = () => control({ op: 'get', threadId: id });
+  const denied = async pattern => {
+    await assert.rejects(readOne(), pattern);
+    await assert.rejects(control({ op: 'route', threadId: id, mode: 'fixed', provider: 'b' }), pattern);
+    assert.equal(await queue(user), user);
+  };
+  for (const [value, reason] of [['subagent', /子代理/], ['automation_cron', /自动化任务/], ['unknown', /此类会话/]]) {
+    thread.threadSource = value;
+    await denied(reason);
+  }
+  Object.assign(thread, { threadSource: 'agent_created_thread', ephemeral: false, forkedFromId: randomUUID() });
+  await assert.rejects(readOne(), /索引/);
+  db.exec("UPDATE threads SET thread_source='agent_created_thread'");
+  assert.equal((await readOne()).effectiveId, 'b');
+  for (const [key, value, reason] of [
+    ['parentThreadId', randomUUID(), /子代理/], ['agentPath', 'root', /子代理/], ['agentNickname', 'child', /子代理/],
+    ['agentRole', 'test', /子代理/], ['attachedToThreadId', randomUUID(), /关联/], ['ephemeral', true, /临时会话/],
+    ['path', null, /尚未保存/], ['archived', true, /归档/], ['source', 'exec', /来源/]
+  ]) {
+    const original = thread[key];
+    thread[key] = value;
+    await denied(reason);
+    thread[key] = original;
+  }
+  db.prepare('INSERT INTO thread_spawn_edges VALUES(?)').run(id);
+  await denied(/子代理/);
+  db.exec('DELETE FROM thread_spawn_edges');
+  for (const [key, value, reason] of [['archived', 1, /归档/], ['agent_path', 'root', /子代理/],
+    ['agent_role', 'child', /子代理/], ['agent_nickname', 'child', /子代理/], ['attached_thread_parent_id', randomUUID(), /关联/]]) {
+    const set = db.prepare('UPDATE threads SET ' + key + '=?');
+    set.run(value);
+    await denied(reason);
+    set.run(key === 'archived' ? 0 : null);
+  }
+  for (const params of [{ threadSource: 'automation' }, { turnTrigger: 'automation' },
+    { responsesapiClientMetadata: { source: 'automation_heartbeat' } }]) {
+    const ignored = req('turn/start', { threadId: id, ...params });
+    assert.equal(await queue(ignored), ignored);
+  }
+  db.prepare('UPDATE threads SET rollout_path=?').run(rollout + '.other');
+  await assert.rejects(readOne(), /索引/);
+  await assert.rejects(queue(user), /索引/);
+  db.prepare("UPDATE threads SET rollout_path=?,thread_source='user'").run(rollout);
+  Object.assign(thread, { threadSource: 'user' });
+  delete thread.ephemeral;
+  delete thread.forkedFromId;
+  assert.equal((await readOne()).route, null);
+  console.log('PASS independent created main, saved identity, spawn edges, restricted sources, index drift and no rejected writes');
   const auto = req('turn/addUserMessage', { threadId: id, responsesapiClientMetadata: { source: 'automation' } });
   assert.equal(await queue(auto), auto);
   await assert.rejects(internal('thread/resume', { request: { threadId: id, path: rollout + '.other' } }), /路径/);
@@ -328,6 +394,86 @@ async function exercise(home, serialize) {
   retired = false;
   console.log('PASS busy, missing target, rollback, concurrent sends, wrapped resume, paused pins and lazy restore');
 
+  await control({ op: 'restoreAll' });
+  await queue(user);
+  const parentId = randomUUID();
+  const parent = { ...thread, id: parentId, modelProvider: 'a', status: { type: 'active' } };
+  parents.set(parentId, parent);
+  const put = (threadId, provider) => control({ op: 'route', threadId, mode: 'fixed', provider });
+  const fork = { threadId: parentId, threadSource: 'user', attachToSource: true, model: 'keep-me', config: { other: 42 } };
+  await put(parentId, 'b');
+  for (const override of [{ attachToSource: false }, { ephemeral: true }, { threadSource: 'automation' }]) {
+    const p = { ...fork, ...override };
+    assert.deepEqual(await internal('thread/fork', p), p);
+  }
+  await assert.rejects(internal('thread/fork', { ...fork, path: rollout + '.other' }), /路径/);
+  const wrappedFork = await internal('thread/fork', { request: fork, replayPendingItems: true });
+  assert.deepEqual(wrappedFork, { request: { ...fork, modelProvider: 'b',
+    config: { other: 42, thread_unload_delay_secs: 0 } }, replayPendingItems: true });
+  assert.equal(parent.modelProvider, 'a');
+  assert.equal((await current()).route, null);
+  thread.attachedToThreadId = parentId;
+  thread.model = 'side-model';
+  const attach = owner => db.prepare('UPDATE threads SET attached_thread_parent_id=? WHERE id=?').run(owner, id);
+  attach(randomUUID());
+  await assert.rejects(queue(user), /关联/);
+  assert.equal(provider(), 'a');
+  attach(parentId);
+  const startCounts = sent();
+  for (const owner of [id, randomUUID()]) {
+    thread.attachedToThreadId = owner;
+    await assert.rejects(queue(user), /关联/);
+  }
+  thread.attachedToThreadId = parentId;
+  parent.attachedToThreadId = id;
+  await assert.rejects(queue(user), /关联/);
+  delete parent.attachedToThreadId;
+  for (const flag of ['archived', 'ephemeral', 'agentRole']) {
+    parent[flag] = true;
+    await assert.rejects(queue(user), /关联/);
+    delete parent[flag];
+  }
+  host.sharedThreadIds.add(parentId);
+  await assert.rejects(queue(user), /关联/);
+  host.sharedThreadIds.clear();
+  list.data.pop();
+  await assert.rejects(queue(user), /不可用/);
+  list.data.push(b);
+  failResume = true;
+  await assert.rejects(queue(user), /已保留原绑定/);
+  failResume = false;
+  assert.equal(provider(), 'a');
+  assert.deepEqual(sent(), startCounts);
+  for (const method of ['thread/queue/add', 'thread/queue/start', 'turn/addUserMessage', 'turn/start']) {
+    const target = provider() === 'a' ? 'b' : 'a';
+    await Promise.all([put(parentId, target), internal(method, user.params)]);
+    assert.equal(provider(), target);
+    assert.equal(lastResume.model, 'side-model');
+  }
+  await put(parentId, 'b');
+  await internal('thread/resume', { threadId: id, model: 'explicit' });
+  assert.equal(lastResume.model, 'explicit');
+  assert.equal(provider(), 'b');
+  assert.equal((await current()).parentProvider, 'b');
+  let reads = 0;
+  onParent = () => {
+    if (++reads === 1) {
+      const policies = new DatabaseSync(path.join(home, 'cwfp-provider-routing-v1.sqlite'));
+      policies.prepare("UPDATE routes SET provider='a' WHERE id=?").run(parentId);
+      policies.close();
+      parent.modelProvider = 'b';
+    } else {
+      const policies = new DatabaseSync(path.join(home, 'cwfp-provider-routing-v1.sqlite'));
+      policies.prepare("UPDATE routes SET provider='b' WHERE id=?").run(parentId);
+      policies.close();
+    }
+  };
+  const beforeChange = sent();
+  await assert.rejects(internal('turn/start', user.params), /策略在切换期间改变/);
+  assert.deepEqual(sent(), beforeChange);
+  onParent = undefined;
+  assert.equal(db.prepare('SELECT attached_thread_parent_id AS owner FROM threads').get().owner, parentId);
+  console.log('PASS attached queues, wrapped fork, parent drift, cycles, missing owner, busy parent, rollback and model preservation');
   db.close();
   console.log('PASS live defaults in both modes, per-thread targets, disambiguation and legacy policy import');
 }

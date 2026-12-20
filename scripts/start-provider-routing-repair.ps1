@@ -47,7 +47,7 @@ if($preview.status -ceq 'already-patched'){
   Write-Host 'already-patched. No signing, restart or installation needed.'
   return
 }
-if($preview.status -cne 'patched' -or $preview.from -notin @('stock','v1','v2','v3','v4','v5')){throw 'Unexpected provider profile'}
+if($preview.status -cne 'patched' -or $preview.from -notin @('stock','v1','v2','v3','v4','v5','v6','v7')){throw 'Unexpected provider profile'}
 Write-Host "Preview passed for $expected from $($preview.from)."
 if(!$Install){return}
 
