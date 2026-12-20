@@ -248,4 +248,8 @@ try {
 $finalState = Read-RepairDeploymentState $StatePath
 $finalAssessment = Get-RepairDeploymentAssessment -State $finalState -CurrentPackage $package -InstallerProcess $null -CurrentUserSid $sid
 if ($finalAssessment.Status -ne 'verified-complete') { throw "Final deployment state did not complete: $($finalAssessment.Status)" }
-Write-Output "VERIFIED_COMPLETE package=$($package.PackageFullName) model=$($modelList.model) tiers=$($modelList.serviceTiers -join ',') evidence=$evidencePath"
+$configuredSummary = ''
+if ($modelList.PSObject.Properties['configuredModel']) {
+  $configuredSummary = " configuredModel=$($modelList.configuredModel) configuredServiceTiers=$(@($modelList.configuredServiceTiers) -join ',') configuredSupportsPriority=$($modelList.configuredSupportsPriority) configuredExplicitFast=$($modelList.desktopFast.configuredExplicitFast)"
+}
+Write-Output "VERIFIED_COMPLETE package=$($package.PackageFullName) model=$($modelList.model) tiers=$($modelList.serviceTiers -join ',')$configuredSummary evidence=$evidencePath"

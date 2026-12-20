@@ -1252,3 +1252,9 @@ The current runtime can ship `instructions/windows/computer.md` with the macOS-s
 ## Signing Certificate Provider Is Missing
 
 A clean Windows PowerShell host can lack the `Cert:` provider even though an existing signing certificate is present. The patcher enumerates `CurrentUser/My` through `X509Store` before invoking certificate creation. It still requires matching subject, a private key, valid expiry, and the code-signing usage. A successful package build must pass signature verification and package inspection before installation.
+
+## Split Desktop Fast Replay When The Configured Model Lacks Priority
+
+On Desktop `26.1215.5372.10`, the configured model `deepseek-v4-1-flash-1017` (`model_provider=custom`, `service_tier=default`) is visible in the provider catalog but advertises no `serviceTiers`, while `gpt-6.2-sol` (default), `gpt-6.3-astra`, and `gpt-6.2-astra` advertise `priority`. Requiring `priority` on the configured model would reject a valid non-phone repair without changing any user setting.
+
+Keep the configured model unchanged and verify both facts separately: use a visible `priority`-capable catalog model (the configured model when capable, otherwise the default capable model, else the first visible capable model) to exercise the six UI and seven request replay paths, and require an explicit Fast pick on the configured model to be rejected with `does not advertise`. Record `configuredModel`, `configuredServiceTiers`, `configuredSupportsPriority`, and `desktopFast.configuredExplicitFast` alongside `replayModel`. A hidden or missing configured model, or a catalog with no visible `priority`-capable model, still fails closed. This verifies the bundle gates and model-tier contract without claiming the configured model supports Fast or sending a test turn.

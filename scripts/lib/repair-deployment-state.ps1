@@ -190,7 +190,28 @@ function Set-RepairAcceptanceCheckpoint {
     throw 'Post-deployment acceptance evidence is incomplete.'
   }
   if (-not $ModelList.model -or @($ModelList.serviceTiers) -notcontains 'priority') {
-    throw 'Post-deployment model/list evidence does not expose the Fast tier for the default model.'
+    throw 'Post-deployment Fast replay evidence does not expose the priority tier for the replay model.'
+  }
+  $hasConfiguredModel = $null -ne $ModelList.PSObject.Properties['configuredModel']
+  $hasConfiguredTiers = $null -ne $ModelList.PSObject.Properties['configuredServiceTiers']
+  $hasConfiguredPriority = $null -ne $ModelList.PSObject.Properties['configuredSupportsPriority']
+  if ($hasConfiguredModel -or $hasConfiguredTiers -or $hasConfiguredPriority) {
+    if (-not ($hasConfiguredModel -and $hasConfiguredTiers -and $hasConfiguredPriority) -or
+        -not $ModelList.configuredModel -or $null -eq $ModelList.configuredSupportsPriority -or
+        $ModelList.configuredSupportsPriority -isnot [bool]) {
+      throw 'Post-deployment Fast replay evidence has incomplete configured-model details.'
+    }
+    $configuredTierSupportsPriority = [bool](@($ModelList.configuredServiceTiers) -contains 'priority')
+    $hasDesktopFast = $null -ne $ModelList.PSObject.Properties['desktopFast']
+    if ($configuredTierSupportsPriority -ne [bool]$ModelList.configuredSupportsPriority -or
+        -not $hasDesktopFast -or $null -eq $ModelList.desktopFast -or
+        -not $ModelList.desktopFast.PSObject.Properties['configuredExplicitFast']) {
+      throw 'Post-deployment Fast replay evidence has inconsistent configured-model details.'
+    }
+    $expectedConfiguredExplicitFast = if ($ModelList.configuredSupportsPriority) { 'priority' } else { 'rejected' }
+    if ([string]$ModelList.desktopFast.configuredExplicitFast -cne $expectedConfiguredExplicitFast) {
+      throw 'Post-deployment Fast replay evidence does not match configured-model Fast behavior.'
+    }
   }
 
   $State.acceptancePassed = $true

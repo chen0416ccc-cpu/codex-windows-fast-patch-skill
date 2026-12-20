@@ -89,9 +89,54 @@ async function checkReplay(plan, layout, root, models) {
   });
   const verified = await verify(bundle, live);
   assert.equal(verified.model, 'fixture-fast');
+  assert.equal(verified.replayModel, 'fixture-fast');
+  assert.equal(verified.configuredModel, 'fixture-fast');
+  assert.deepEqual(verified.configuredServiceTiers, ['priority']);
+  assert.equal(verified.configuredSupportsPriority, true);
   assert.equal(verified.desktopFast.fromConfig, 'priority');
+  assert.equal(verified.desktopFast.configuredExplicitFast, 'priority');
   await assert.rejects(verify(bundle, {...local, config: {model: 'unknown'}}), /not in the provider/);
-  await assert.rejects(verify(bundle, {...local, config: {}}), /does not advertise/);
+  const fallbackDefault = await verify(bundle, {...local, config: {}});
+  assert.equal(fallbackDefault.model, 'fixture-fast');
+  assert.equal(fallbackDefault.configuredModel, 'fixture-standard');
+  assert.deepEqual(fallbackDefault.configuredServiceTiers, []);
+  assert.equal(fallbackDefault.configuredSupportsPriority, false);
+  assert.equal(fallbackDefault.desktopFast.fromConfig, null);
+  assert.equal(fallbackDefault.desktopFast.explicitFast, 'priority');
+  assert.equal(fallbackDefault.desktopFast.configuredExplicitFast, 'rejected');
+  const fallbackConfigured = await verify(bundle, {...local, config: {model: 'fixture-standard', service_tier: 'default'}});
+  assert.equal(fallbackConfigured.model, 'fixture-fast');
+  assert.equal(fallbackConfigured.configuredModel, 'fixture-standard');
+  assert.equal(fallbackConfigured.configuredSupportsPriority, false);
+  assert.equal(fallbackConfigured.desktopFast.fromConfig, null);
+  assert.equal(fallbackConfigured.desktopFast.configuredExplicitFast, 'rejected');
+  const preferredDefault = await verify(bundle, {
+    ...local,
+    config: {model: 'fixture-standard', service_tier: 'default'},
+    models: [
+      ...local.models,
+      {id: 'fixture-fast-catalog', model: 'fixture-fast-catalog', serviceTiers: [{id: 'priority'}]},
+      {id: 'fixture-default-fast', model: 'fixture-default-fast', isDefault: true, serviceTiers: [{id: 'priority'}]}
+    ]
+  });
+  assert.equal(preferredDefault.model, 'fixture-default-fast');
+  assert.equal(preferredDefault.configuredModel, 'fixture-standard');
+  assert.equal(preferredDefault.desktopFast.configuredExplicitFast, 'rejected');
+  await assert.rejects(verify(bundle, {
+    ...local,
+    config: {model: 'fixture-standard'},
+    models: local.models.map(m => ({...m, serviceTiers: []}))
+  }), /No visible catalog model advertises priority/);
+  await assert.rejects(verify(bundle, {
+    ...local,
+    config: {model: 'fixture-standard'},
+    models: local.models.map(m => m.model === 'fixture-fast' ? {...m, hidden: true} : m)
+  }), /No visible catalog model advertises priority/);
+  await assert.rejects(verify(bundle, {
+    ...local,
+    config: {model: 'fixture-standard'},
+    models: local.models.map(m => m.model === 'fixture-standard' ? {...m, hidden: true} : m)
+  }), /Configured model is hidden/);
   await assert.rejects(verify(bundle, {...local, requirements: disabled}), /menu unavailable/);
   await assert.rejects(verify(bundle, {...local, models: local.models.map(m => ({...m, hidden: true}))}), /hidden/);
   const standard = await verify(bundle, {...local, config: {...local.config, service_tier: 'default'}});

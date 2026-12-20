@@ -675,7 +675,7 @@ function Start-AndValidateCodex {
   if ([version]$Package.Version -eq $PatchedVersion) {
     if ([string]$Package.Version -match '^26\.(1212\.4238|1215\.(?:4371|5372))\.\d+$') {
       $fast = Test-DesktopFastReplay -Package $Package
-      Write-Log "Installed Desktop Fast replay: model=$($fast.model) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
+      Write-Log "Installed Desktop Fast replay: replayModel=$($fast.model) configured=$($fast.configuredModel) configuredTiers=$(@($fast.configuredServiceTiers) -join ',') configuredSupportsPriority=$($fast.configuredSupportsPriority) configuredExplicitFast=$($fast.desktopFast.configuredExplicitFast) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
     } else {
       $null = Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $Package)
     }
@@ -843,7 +843,7 @@ try {
     # Catch an incompatible provider or a resumed V2 build before closing Desktop.
     $webview = Join-Path (Split-Path -Parent $stagedAsar) 'webview.asar'
     $fast = Test-DesktopFastReplay -Package $package -WebviewPath $webview
-    Write-Log "Staged Desktop Fast replay: model=$($fast.model) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
+    Write-Log "Staged Desktop Fast replay: replayModel=$($fast.model) configured=$($fast.configuredModel) configuredTiers=$(@($fast.configuredServiceTiers) -join ',') configuredSupportsPriority=$($fast.configuredSupportsPriority) configuredExplicitFast=$($fast.desktopFast.configuredExplicitFast) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
   }
 
   $recoveryRoot = Join-Path $resolvedOutputRoot 'recovery-package'

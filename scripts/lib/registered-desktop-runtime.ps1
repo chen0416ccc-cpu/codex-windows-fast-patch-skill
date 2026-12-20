@@ -109,11 +109,24 @@ function Test-DesktopFastReplay {
   $output = Invoke-DesktopModelProbe -NodePath $node.Source -Probe $scriptPath -CliPath $cli -WebviewPath $WebviewPath
   if ($LASTEXITCODE -ne 0) { throw 'Desktop Fast replay failed; model/list and CLI wire evidence alone are insufficient.' }
   $result = ($output -join '') | ConvertFrom-Json -ErrorAction Stop
+  $hasConfiguredPriority = $null -ne $result.PSObject.Properties['configuredSupportsPriority']
+  $configuredPriorityIsBool = $hasConfiguredPriority -and ($result.configuredSupportsPriority -is [bool])
   if ($result.replay -ne 'local-read-only' -or -not $result.model -or @($result.serviceTiers) -notcontains 'priority' -or
+      -not $result.PSObject.Properties['replayModel'] -or [string]$result.replayModel -cne [string]$result.model -or
+      -not $result.configuredModel -or -not $result.PSObject.Properties['configuredServiceTiers'] -or
+      -not $configuredPriorityIsBool -or $null -eq $result.desktopFast -or
       $result.desktopFast.ui -ne 6 -or $result.desktopFast.requests -ne $expected -or
-      $result.desktopFast.explicitFast -ne 'priority' -or $null -ne $result.desktopFast.standard -or
+      $result.desktopFast.explicitFast -ne 'priority' -or
+      -not $result.desktopFast.PSObject.Properties['configuredExplicitFast'] -or
+      $null -ne $result.desktopFast.standard -or
       -not $result.desktopFast.PSObject.Properties['standard']) {
     throw 'Incomplete Desktop Fast replay evidence.'
+  }
+  $configuredTierSupportsPriority = [bool](@($result.configuredServiceTiers) -contains 'priority')
+  $expectedConfiguredExplicitFast = if ($result.configuredSupportsPriority) { 'priority' } else { 'rejected' }
+  if ($configuredTierSupportsPriority -ne [bool]$result.configuredSupportsPriority -or
+      [string]$result.desktopFast.configuredExplicitFast -cne $expectedConfiguredExplicitFast) {
+    throw 'Inconsistent Desktop Fast replay model evidence.'
   }
   return $result
 }
