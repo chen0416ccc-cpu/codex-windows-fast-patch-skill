@@ -20,6 +20,8 @@ async function verifySelection({ scope, host, local, clientKey, initialClient, o
     const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
     if (!same(before.response.config.model_providers, config.model_providers) ||
         !same(before.requirements?.modelProviders, after.requirements?.modelProviders)) return false;
+    const updated = await request(client.rpc, { op: 'syncDefault', provider: target });
+    if (!current() || updated?.defaultId !== target || updated.managed !== false) return false;
     scope.set(originalKey, host, null);
     void refresh(scope.queryClient, host, true).catch(() => {});
     return true;
@@ -50,7 +52,7 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
   }
   const privacy = '续聊时，相关历史和项目上下文可能会发给新提供商。';
   const followHelp = '开启后，未单独指定的普通会话跟随默认提供商。关闭后各用原提供商。侧边聊天默认跟随主会话，也可右键选择跟随默认提供商或固定到某一家。' + privacy;
-  const quickHelp = '切换后，跟随默认提供商的会话下次使用时生效。运行中的任务和固定到某一家的会话保持不变。';
+  const quickHelp = '跟随默认的会话，已打开的立即切换，任务中的结束后切换，未打开的下次使用时切换。已固定的不变。';
   const clip = { display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
   return function ProviderFooter({ client, cache, host, notify }) {
     const rpc = client?.rpc;
@@ -85,6 +87,7 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
       try {
         const result = await request(rpc, cmd);
         if (live.current === step) { setData(result); setPanel('list'); }
+        if (result.syncErrors) notify('部分会话未切换，请在对应会话的提供商菜单中查看或重试。');
         // Refresh even if the menu closed during the request.
         if (cmd.op === 'default') {
           try { await refreshProviders(cache, host); }

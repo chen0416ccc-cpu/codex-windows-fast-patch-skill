@@ -1,6 +1,6 @@
 'use strict';
 
-// Optionally pass one or more profile=resources-directory pairs (stock, v1..v7,
+// Optionally pass one or more profile=resources-directory pairs (stock, v1..v8,
 // current). No archives are written. Each supplied input must converge to the
 // same six modules, even when installed from an older two-anchor menu.
 const assert = require('node:assert/strict');
@@ -15,6 +15,7 @@ const cases = {
   v5: ['v3', 'v4', 'v5', 'v4', 'stock', 'stock'],
   v6: ['v6', 'v4', 'v6', 'v4', 'stock', 'stock'],
   v7: ['v7', 'v7', 'v7', 'v7', 'v7', 'v7'],
+  v8: ['v8', 'v8', 'v8', 'v8', 'v8', 'v8'],
   current: ['current', 'current', 'current', 'current', 'current', 'current']
 };
 const allowed = new Map(Object.entries(cases).map(([name, states]) => [states.join('/'), name]));

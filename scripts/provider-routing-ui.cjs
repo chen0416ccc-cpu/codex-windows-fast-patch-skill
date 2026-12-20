@@ -309,6 +309,7 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
         data = result;
         setBusy(false);
         render();
+        if (result.syncErrors) note.textContent = '部分会话未切换，请在对应会话的提供商菜单中查看或重试。';
         if (focus && keyboard) wrap.querySelector(focus)?.focus({ preventScroll: true });
         if (command.op === 'default' && refresh) {
           try { await refresh(); } catch { showError(Error('默认提供商已更新。重新打开设置可刷新上方列表。')); }
@@ -418,7 +419,7 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
         return r;
       };
       const quick = row('swap', '快速切换默认提供商',
-        '选中即切换，无需重启。新会话和选择「跟随默认提供商」的侧边聊天会使用新默认值。开启统一后，未单独指定的普通会话也会跟随。' + privacy);
+        '无需重启。新会话使用新默认值。跟随默认的会话和侧聊，已打开的立即切换，任务中的结束后切换，未打开的下次使用时切换。' + privacy);
       const active = data && info(data.defaultId);
       const pick = button('picker', '快速切换默认提供商' + (active ? '，当前为 ' + active.full : ''), () => {
         const box = popup(pick, '选择默认提供商', 'defaultChoices');
@@ -440,7 +441,7 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
       pick.append(icon('down', 16));
       quick.append(pick);
       const unified = row('stack', '统一使用默认提供商',
-        '开启后，未单独指定的普通会话下次使用时跟随默认提供商。关闭后各用原提供商。侧边聊天默认跟随主会话，也可右键选择跟随默认提供商或固定到某一家。' + privacy);
+        '开启后，未单独指定的普通会话跟随默认提供商。已打开的立即切换，任务中的结束后切换，未打开的下次使用时切换。关闭后各用原提供商。侧边聊天默认跟随主会话，也可右键选择跟随默认提供商或固定到某一家。' + privacy);
       const status = node('div', 'status');
       if (data?.exceptionCount) {
         status.append(node('span', 'exceptions', data.exceptionCount + ' 条单独指定'));

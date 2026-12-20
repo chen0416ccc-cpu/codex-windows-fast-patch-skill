@@ -4,7 +4,7 @@ param(
   [Parameter(Mandatory=$true)][string]$expected,
   [Parameter(Mandatory=$true)][ValidateSet('patch','recovery')][string]$mode,
   [Parameter(Mandatory=$true)][string]$deploy,
-  [ValidateSet('stock','v1','v2','v3','v4','v5','v6','v7')][string]$from
+  [ValidateSet('stock','v1','v2','v3','v4','v5','v6','v7','v8')][string]$from
 )
 $ErrorActionPreference='Stop'
 function Write-Log([string]$Message){Write-Host $Message}

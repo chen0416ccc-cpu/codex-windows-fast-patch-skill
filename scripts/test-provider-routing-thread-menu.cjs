@@ -87,6 +87,8 @@ async function test(archive) {
       data.route = { mode: cmd.mode, original: 'a', provider: cmd.provider };
       data.effectiveId = cmd.mode === 'fixed' ? cmd.provider : cmd.mode === 'original' ? 'a' :
         cmd.mode === 'default' ? data.defaultId : data.parentProvider || (data.follow ? 'b' : 'a');
+      data.current = data.effectiveId;
+      data.phase = undefined;
     }
     return { __cwfpRouting: structuredClone(data) };
   } };
@@ -106,13 +108,30 @@ async function test(archive) {
   }
   const open = async () => sub(await api.native(() => rpc, 'thread'));
   const checked = list => {
-    const selected = list.filter(o => o.checked || o.messageValues?.label.startsWith('待切换 · '));
+    const selected = list.filter(o => o.checked || /^(立即切换|切换中|任务结束后切换|点击重试) · /.test(o.messageValues?.label));
     assert.equal(selected.length, 1);
     return selected[0].messageValues.label;
   };
   let menu = await open();
   assert.match(menu[0].messageValues.label, /当前使用 OpenAI.*alpha.test/);
-  assert.match(checked(menu), /待切换/);
+  assert.match(checked(menu), /立即切换/);
+  for (const [phase, label] of [['switching', '切换中'], ['queued', '任务结束后切换'],
+    ['cold', '立即切换'], ['retry', '点击重试']]) {
+    data.phase = phase;
+    data.issue = phase === 'retry' ? 'window' : undefined;
+    const snapshot = await open();
+    assert(checked(snapshot).startsWith(label + ' · '));
+    assert(!snapshot.some(o => o.checked || o.type === 'radio'));
+    const row = snapshot.find(x => x.id === 'cwfp-choice-0');
+    assert.equal(row.enabled, ['cold', 'retry'].includes(phase));
+    if (phase === 'switching') assert(snapshot.every(o => !o.enabled));
+    if (phase === 'queued') assert(snapshot.at(-1).enabled);
+    if (phase === 'retry') assert.match(snapshot[0].messageValues.label, /其他窗口占用/);
+    if (phase === 'cold') assert.match(snapshot[0].messageValues.label, /下次打开/);
+  }
+  delete data.phase;
+  delete data.issue;
+  console.log('PASS switching, queued, last-choice editing, cold apply and retry without a false check');
   assert(!menu.some(o => o.checked));
   assert.match(checked(menu), /跟随默认提供商.*beta.test.*b/);
   assert(menu.at(-1).messageValues.label.includes('<tag>{test}'));
@@ -207,7 +226,7 @@ async function test(archive) {
   data.failed = true;
   data.route = { mode: 'fixed', original: 'a', provider: 'b' };
   data.effectiveId = 'b';
-  const retry = (await open()).find(x => x.messageValues?.label.startsWith('待切换 · '));
+  const retry = (await open()).find(x => x.messageValues?.label.startsWith('点击重试 · '));
   assert(retry.enabled && !retry.checked);
   fail = '已保留原绑定 a https://redacted.invalid/?token=never';
   await retry.onSelect();
@@ -256,7 +275,7 @@ async function test(archive) {
     const baseline = calls.length;
     const native = async () => (await get())[1].submenu;
     const pending = await native();
-    assert.match(checked(pending), /待切换.*跟随主会话.*beta.test/);
+    assert.match(checked(pending), /立即切换.*跟随主会话.*beta.test/);
     assert.match(pending[0].messageValues.label, /当前使用.*alpha.test/);
     assert.equal(pending[0].renderWithPresentation(() => {}).props.ctx.threadId, 'side');
     await pending.find(x => x.messageValues?.label.endsWith('beta.test · c')).onSelect();
@@ -298,7 +317,7 @@ async function test(archive) {
     assert(ids(pin).includes('close-tab') && !ids(pin).includes('pin-content-tab'));
     assert.match(checked(entry(pin)), /跟随默认提供商.*alpha.test/);
     data.defaultId = 'b';
-    data.effectiveId = 'b';
+    data.effectiveId = data.current = 'b';
     assert.match(checked(entry(await surfaces.saved())), /^跟随默认提供商.*beta.test/);
     await entry(pin).find(x => x.id === 'cwfp-choice-2').onSelect();
     assert.match(checked(entry(await surfaces.saved())), /固定到原提供商/);

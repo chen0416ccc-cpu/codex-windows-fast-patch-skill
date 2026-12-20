@@ -58,6 +58,10 @@ function createThreadMenu(React, request) {
     const original = route?.original || current;
     const mode = route?.mode || 'inherit';
     const pending = !!effectiveId && effectiveId !== current;
+    const switching = data.phase === 'switching';
+    const queued = data.phase === 'queued';
+    const retry = data.phase === 'retry' || data.failed;
+    const badgeText = switching ? '切换中' : queued ? '任务结束后切换' : retry ? '点击重试' : '立即切换';
     const byId = new Map(providers.map(p => [p.id, p]));
     const detail = p => {
       const same = providers.some(x => x.id !== p.id && x.host === p.host && x.name.toLowerCase() === p.name.toLowerCase());
@@ -65,12 +69,14 @@ function createThreadMenu(React, request) {
     };
     function choice(action, id, name) {
       const p = byId.get(id);
-      const checked = action === mode && (mode !== 'fixed' || route.provider === id);
+      const selected = action === mode && (mode !== 'fixed' || route.provider === id);
       const title = name || p?.name || id;
       const subtitle = !p ? id + ' · 不可用' : [name && p.name, detail(p)].filter(Boolean).join(' · ');
       const command = action === 'fixed' ? { mode: action, provider: id } : { mode: action };
-      const badge = checked && pending ? (p ? '待切换' : '不可用') : '';
-      return { title, subtitle, checked, badge, retry: !!(checked && pending && data.failed), command, disabled: data.managed || !p };
+      const badge = selected && !p ? '不可用' : selected && pending ? badgeText : '';
+      const checked = !!(selected && !badge && p && current === id);
+      return { title, subtitle, checked, badge, command,
+        disabled: !!(data.managed || !p || switching || (selected && pending && queued)) };
     }
     const top = [data.parentProvider ? choice('inherit', data.parentProvider, '跟随主会话') :
       choice('inherit', follow ? defaultId : original,
@@ -81,30 +87,43 @@ function createThreadMenu(React, request) {
     if (mode === 'fixed' && !byId.has(route.provider)) items.unshift(choice('fixed', route.provider));
     const bound = byId.get(current);
     const actual = bound ? [bound.name, detail(bound)].filter(Boolean).join(' · ') : current;
+    const issue = {
+      uncertain: '无法确认上一轮任务已结束', owner: '无法核实主会话', window: '会话仍被其他窗口占用',
+      index: '会话路径或绑定已变化', rollback: '自动恢复未完成，请先核对会话', changed: '切换期间设置已变化',
+      failed: '切换未成功'
+    }[data.issue];
     const note = data.managed ? '提供商由组织管理' :
-      pending ? (data.active ? '任务中使用 ' : '当前使用 ') + actual :
-      !byId.has(effectiveId) ? '当前提供商不可用，请重新选择' :
-      data.active ? '更改将在下次发送时生效' : '';
-    return { top, items, note };
+      pending ? [issue, (data.active || queued ? '任务中使用 ' : '当前使用 ') + actual,
+        data.phase === 'cold' ? '下次打开时自动切换' : ''].filter(Boolean).join(' · ') :
+      !byId.has(effectiveId) ? '当前提供商不可用，请重新选择' : '';
+    return { top, items, note, pending, refresh: switching ? 300 : queued ? 1400 : 0 };
   }
   async function read(rpc, threadId) {
-    // A quick reopen must not race a still pending selection in the other menu.
-    await writes.get(threadId);
+    // The host reports the in-flight selection even during unsubscribe.
     const data = await request(rpc, { op: 'get', threadId });
     if (!data?.current || !Array.isArray(data.providers)) throw Error('Missing conversation');
     return data;
   }
   function choose(ctx, row) {
     const { threadId, rpc, notify } = ctx;
-    if (row.disabled || (row.checked && !row.retry) || writes.has(threadId)) return;
-    try { if (ctx.getRpc() !== rpc) { notify(failure); return; } }
-    catch { notify(failure); return; }
-    const op = request(rpc, { op: 'route', threadId, ...row.command }).then(data => {
+    if (row.disabled || row.checked) return;
+    const previous = writes.get(threadId);
+    const key = JSON.stringify(row.command);
+    if (previous?.key === key) return previous.op;
+    const send = () => {
+      if (ctx.getRpc() !== rpc) throw Error('会话连接已改变');
+      return request(rpc, { op: 'route', threadId, ...row.command });
+    };
+    const op = Promise.resolve(previous?.op).then(send).then(data => {
       if (data.route?.mode !== row.command.mode ||
           (row.command.mode === 'fixed' && data.effectiveId !== row.command.provider)) throw Error('Route changed');
+      if (data.current !== data.effectiveId && data.phase !== 'queued') throw Error('切换后的绑定与选择不符');
+      if (data.syncErrors) notify('部分侧边聊天未切换，请在对应侧聊的提供商菜单中查看或重试。');
       window.dispatchEvent(new Event('cwfp-provider-state-change'));
-    }).catch(error => notify(failureReason(error))).finally(() => writes.delete(threadId));
-    writes.set(threadId, op);
+    }).catch(error => notify(failureReason(error))).finally(() => {
+      if (writes.get(threadId)?.op === op) writes.delete(threadId);
+    });
+    writes.set(threadId, { op, key });
     return op;
   }
   function List({ render, ctx }) {
@@ -120,19 +139,25 @@ function createThreadMenu(React, request) {
       if (dy > 0) box.scrollTop += Math.ceil(dy);
     }, [state]);
     React.useEffect(() => {
-      let live = true;
-      Promise.resolve().then(async () => {
+      let live = true, timer;
+      const update = async () => {
         if (!live) return;
-        const rpc = getRpc();
-        const data = await read(rpc, threadId);
-        if (live) setState({ ...rows(data), rpc });
-      }).catch(error => { if (live) setState(readFailure(error)); });
-      return () => { live = false; };
+        try {
+          const rpc = getRpc();
+          const data = await read(rpc, threadId);
+          if (!live) return;
+          const view = rows(data);
+          setState({ ...view, rpc });
+          if (view.refresh) timer = setTimeout(update, view.refresh);
+        } catch (error) { if (live) setState(readFailure(error)); }
+      };
+      void update();
+      return () => { live = false; clearTimeout(timer); };
     }, [threadId, attempt]);
     function line(row, id, retrying = false) {
       const { title, subtitle, checked, disabled } = row;
       const full = [title, subtitle, row.badge].filter(Boolean).join(' · ');
-      const base = render({ id, type: retrying ? 'normal' : 'radio', ...label(full), enabled: !disabled, checked,
+      const base = render({ id, type: retrying || state.pending ? 'normal' : 'radio', ...label(full), enabled: !disabled, checked,
         onSelect: () => choose({ ...ctx, rpc: state.rpc }, row) });
       // ContextMenu wraps its Item in a tooltip. The title menu returns Item
       // directly. Keep the actual item primitive, including focus and dismissal.
@@ -162,7 +187,7 @@ function createThreadMenu(React, request) {
     const note = text => h('div', { role: 'status', className: 'text-tertiary',
       title: text, style: { padding: '6px 9px', fontSize: 13, lineHeight: 1.4,
         whiteSpace: 'normal', overflowWrap: 'anywhere' } }, text);
-    const box = { width: 'min(248px, calc(100vw - 38px))', maxWidth: '100%', minWidth: 0 };
+    const box = { width: state?.refresh ? 'min(304px, calc(100vw - 38px))' : 'min(260px, calc(100vw - 38px))', maxWidth: '100%', minWidth: 0 };
     if (!state || state.error) return h('div', { style: box }, !state ? note('正在读取提供商…') :
       state.retry ? line({ title: state.error, subtitle: '点击重试' }, 'cwfp-retry', true) : note(state.error));
     return h('div', { style: box },
@@ -192,8 +217,8 @@ function createThreadMenu(React, request) {
       const retry = snapshot?.retry !== false;
       return [{ id: 'cwfp-unavailable', ...label(retry ? text + '，请重新打开菜单' : text), enabled: false }];
     }
-    const { top, items, note, rpc } = snapshot;
-    const options = [...top, ...items].map((row, i) => ({ id: 'cwfp-choice-' + i, type: 'radio',
+    const { top, items, note, rpc, pending } = snapshot;
+    const options = [...top, ...items].map((row, i) => ({ id: 'cwfp-choice-' + i, type: pending ? 'normal' : 'radio',
       ...label([row.badge, row.title, row.subtitle].filter(Boolean).join(' · ')), checked: row.checked && !row.badge, enabled: !row.disabled,
       onSelect: () => choose({ ...ctx, rpc }, row) }));
     if (items.length) options.splice(top.length, 0, { id: 'cwfp-divider', type: 'separator' });

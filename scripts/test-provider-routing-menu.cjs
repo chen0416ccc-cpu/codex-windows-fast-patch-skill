@@ -15,12 +15,14 @@ function settingsScenario(source, options = {}) {
     getQueryData: () => snapshot };
   const providers = ['a', 'b', 'c'].map(id => ({ name: 'Same', host: id + '.example', id }));
   let selected = 'a', writes = 0, snapshot;
+  const syncs = [];
   const snap = () => ({ requirements: {}, response: { layers: ['user'], config: { model_provider: selected,
     model_providers: { a: {}, b: {}, c: {} } } }, authMode: 'apiKey' });
   snapshot = snap();
   const client = { rpc: { async sendRequest(method, params) {
     assert.equal(method, 'modelProvider/list');
     const command = params.__cwfpRouting;
+    if (command.op === 'syncDefault') syncs.push(command.provider);
     if (command.op === 'default') { selected = command.provider; snapshot = snap(); }
     return { __cwfpRouting: { defaultId: options.wrongTarget ? 'a' : selected,
       providers, managed: !!options.managed } };
@@ -61,7 +63,7 @@ function settingsScenario(source, options = {}) {
   const { render, quick } = new Function(...Object.keys(injected), source.slice(start, end) +
     ';return {render:ej,quick:typeof cwfpRequest==="function"?cwfpRequest:null}')(...Object.values(injected));
   const view = () => render({ hostId: options.remote ? 'remote' : 'local' });
-  return { view, manual: async () => {
+  return { view, syncs, manual: async () => {
     view().onSelect('b');
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(writes, options.managed ? 0 : 1);
@@ -89,6 +91,7 @@ async function testMenu(archive) {
     const s = settingsScenario(source);
     assert.equal(s.view().restartRequired, false);
     assert.equal((await s.manual()).restartRequired, false);
+    assert.deepEqual(s.syncs, ['b']);
     const result = await s.quick(id);
     assert.equal(result.selectedProvider, id);
     assert.equal(result.restartRequired, false);
@@ -96,6 +99,7 @@ async function testMenu(archive) {
   for (const flag of ['edited', 'gateway', 'auth', 'disconnect', 'reconnect', 'wrongTarget', 'remote', 'testMismatch']) {
     const s = settingsScenario(source, { [flag]: true });
     assert.equal((await s.manual()).restartRequired, true, flag);
+    if (flag !== 'testMismatch') assert.deepEqual(s.syncs, [], flag);
     assert.equal((await s.quick('c')).restartRequired, true, flag);
   }
   assert.equal((await settingsScenario(source, { managed: true }).manual()).selectedProvider, 'a');

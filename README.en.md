@@ -44,9 +44,8 @@ The one-click repair preserves the runtime launcher when valid `HTTP_PROXY` and 
 | **[Conversation provider switching](#switching-providers-and-unifying-history)** | Switch the default provider from the sidebar, let existing chats follow it, or pin a provider to one chat |
 | **Conversation failures** | New-chat `inputSchema` errors, history hidden after provider changes, and missing working directories after recovery |
 | **Configuration management** | Configuration, skill, and marketplace backup/restore |
-| **Configure Tinghuashui (听话水)** | Configure the skill's bundled system-prompt file and `model_instructions_file` |
 
-Phone remote control and Tinghuashui configuration (`model_instructions_file`) are optional workflows, not enabled automatically by an ordinary repair.
+Phone remote control is optional. An ordinary repair does not enable it automatically.
 
 Compatibility depends on the installed version and file contents; do not apply an old patch to an unknown version. Your provider must actually supply the requested models; this project provides no model API or quota. History recovery requires the local history data to still exist, and recreating a missing directory does not recover deleted project files.
 
@@ -113,16 +112,6 @@ Model visibility overrides default to the active provider's visible `model/list`
 
 The entry point emits a JSON status. `-ReportPath '<new-report-path>.json'` saves it without overwriting existing files. `-WhatIf` permits diagnostics, but does not repair plugins, dispatch an installer or save a report. Full bundle inspection uses temporary disk space and does not modify the installed application. No scheduled task, monitor or automatic restart is registered. Store updates can still replace patched files; this workflow detects and restores supported paths after an update, and rejects unknown layouts before installation. It cannot guarantee compatibility with arbitrary future releases. See [post-update verification](references/post-update-verification.md).
 
-### Configure Tinghuashui (听话水)
-
-"听话水" (Tinghuashui) is this project's name for its bundled system prompt. Send this request to your agent:
-
-```text
-帮我进行听话水相关的配置
-```
-
-The agent uses [`assets/system-prompt.md`](assets/system-prompt.md), configures the system-prompt file, and sets `model_instructions_file` in `config.toml`. Afterwards, follow its instructions to start a new session or restart Codex so the configuration takes effect.
-
 <details>
 <summary><strong>Does Chrome require another login?</strong></summary>
 
@@ -149,9 +138,9 @@ This updates the repair tool, not Codex Desktop. Ordinary installation, update a
 
 | Goal | Entry point | When it takes effect |
 | --- | --- | --- |
-| Follow the default provider in existing chats | Bottom-left sidebar menu → `统一使用默认提供商` | On resume or next send |
-| Follow the parent or choose a separate provider for a side chat | Right-click the tab, summary row or pinned sidebar entry → 会话提供商 | On creation or next use |
-| Select a provider for one conversation | Sidebar context menu or title menu → 会话提供商 | Next use, or immediately after a verified terminal error |
+| Follow the default provider in existing chats | Bottom-left sidebar menu → `统一使用默认提供商` | Immediately for loaded idle chats, after the current turn for busy chats, on next use for unloaded history |
+| Follow the parent or choose a separate provider for a side chat | Right-click the tab, summary row or pinned sidebar entry → 会话提供商 | On creation or selection, after the current turn if busy |
+| Select a provider for one conversation | Sidebar context menu or title menu → 会话提供商 | On selection, after the current turn if busy |
 | Align all current history including archives once | Standalone `sync-codex-provider-history.ps1` | Offline bulk update |
 
 **Check trust and model compatibility before switching.** Future turns may send earlier messages and project context to the new provider. Verify IDs even if the names match.
@@ -175,16 +164,16 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 
 The installer supports stock Windows x64 `26.1215.5372.0` and verified earlier provider patches for that build. It uses `-OnlyProviderRouting` and checks SHA-256 for six modules across two ASAR files. It exits if the current patch is already installed and stops on unknown or mixed inputs.
 
-If a failed conversation cannot switch providers, see the [troubleshooting guide in Chinese](references/provider-routing-troubleshooting.md) and its read-only diagnostic script. The client checks that the last turn has ended before reloading a failed conversation. Select a pending target again to retry the switch. The menu never resends a message. Check model compatibility and the current binding before retrying a message once.
+If a failed conversation cannot switch providers, see the [troubleshooting guide in Chinese](references/provider-routing-troubleshooting.md) and its read-only diagnostic script. The client checks that the last turn has ended before reloading a failed conversation. Check the reason and select 点击重试 to retry the switch. The menu never resends a message. Check model compatibility and the current binding before retrying a message once.
 
 Use 64-bit Windows PowerShell 5.1, Node.js with `node:sqlite` support and Python 3.11 or newer. If the Windows SDK packaging tools are missing, add `-InstallPrerequisites` after approving the download. Each machine builds its own update and recovery packages. First use may create and trust a local code signing certificate. Approve the Windows administrator prompt. After saving the configuration and SQLite index backups, an independent installer updates and restarts Desktop. If deployment or startup validation fails, it checks the original installation or attempts recovery. Read `run-id.txt` in the printed run directory to find the subdirectory with `status.json`, `install.log` and `result.md`. Keep all local backups, signing material and packages private.
 
 - Click the name at the bottom left of the sidebar and open 默认提供商 to switch. The unified mode switch is immediately below it. The submenu also offers help and a confirmed restore action.
-- The same controls remain under Settings → Model providers and gateways → 会话提供商. 统一使用默认提供商 starts off. When enabled, ordinary conversations use the current default on next use unless they have an individual override. Turning it off restores the original provider for each unpinned conversation.
+- The same controls remain under Settings → Model providers and gateways → 会话提供商. 统一使用默认提供商 starts off. When enabled, ordinary conversations follow the default unless they have an individual override. Loaded idle conversations switch immediately. Running tasks keep their current provider and switch automatically to the latest selection when finished. Unloaded history follows on next use. Turning it off restores the original provider for each unpinned conversation.
 - 快速切换默认提供商 is always visible. A selection applies immediately through modelProvider/default/set. With unification off it affects new chats and side chats explicitly following the default. The selector shows the hostname and, when necessary, the ID. Search by name, host or ID when there are more than five providers. Hover over or click a circled question mark for help. Switching between existing local providers from the native three-dot menu needs no restart once both configuration and the active default have been verified. Follow native prompts for gateway edits, authentication changes or inconclusive checks.
-- Right-click the conversation or open its title menu. Hover over 会话提供商 or press Right to open the submenu. A check mark means the selected provider matches the current binding. While a change is pending, the menu shows the current provider above the choices and marks the target `待切换`. Select a provider to pin it for this conversation across mode changes. Escape dismisses without changing anything. The first row clears a pin, following the default when unified and the original provider otherwise. 固定到原提供商 keeps the original even when unified. Switching may share conversation history and project context with the new provider.
+- Right-click the conversation or open its title menu. Hover over 会话提供商 or press Right to open the submenu. The menu shows 切换中 until the new binding is verified, then displays a check mark. You can change your selection while 任务结束后切换 is shown. Use 立即切换 to apply an older saved rule or switch an unloaded conversation before sending a message. Select a provider to pin it for this conversation across mode changes. Escape dismisses without changing anything. The first row clears a pin, following the default when unified and the original provider otherwise. 固定到原提供商 keeps the original even when unified. Switching may share conversation history and project context with the new provider.
 - **Saved side chats follow the parent conversation by default.** Open 会话提供商 from the tab, summary row or pinned sidebar entry. If the parent is pinned to B and the default changes from A to C, 跟随主会话 keeps using B and 跟随默认提供商 switches from A to C. Choosing a provider directly pins only this side chat. These choices remain effective with unification turned off. All three menus share one rule. Check that the selected model works with the target provider.
-- `恢复原有绑定` turns off follow and clears all overrides. Ordinary conversations return to their original provider on next use, side chats follow their parent again and the global default stays unchanged. Keep `<CODEX_HOME>\cwfp-provider-routing-v1.sqlite` for policy, thread IDs and the original provider IDs first recorded by this feature. Recover earlier overwritten bindings from their own backups.
+- `恢复原有绑定` turns off follow and clears all overrides. Loaded idle chats revert immediately, busy ones after the current turn, and unloaded ones on next use. Side chats follow their parent again and the global default stays unchanged. Keep `<CODEX_HOME>\cwfp-provider-routing-v1.sqlite` for policy, thread IDs and the original provider IDs first recorded by this feature. Recover earlier overwritten bindings from their own backups.
 - **Saved standalone conversations created by an agent** support unified routing, individual provider selection and both side chat follow modes. See [source checks](references/provider-routing-troubleshooting.md#独立会话显示读取失败) for menu errors.
 - The feature supports ordinary local conversations and saved local side chats. Running tasks continue. Retry a refused cross-provider send or queue operation after completion. Even with follow disabled, unsubscribed ordinary conversations have a zero-second unload delay and may need to reload when reopened.
 
@@ -209,7 +198,7 @@ Reinstallation depends on the cause of the problem, not simply on using this ski
 | Language resets or broken client-side Goal / plugin / browser / Any App entry points | Patch the client and reinstall |
 | Phone entry, pairing, or version issues; new-chat `inputSchema` errors | Reinstall when the client or native program needs changes |
 | Chrome / Computer Use caches, runtime paths, marketplace configuration, or supported Chrome authentication-dependency errors | Usually repair the local environment without reinstalling |
-| Model-catalog entries, history visibility, missing working directories, backups, Tinghuashui configuration, or post-pairing API addresses | Usually change configuration or data without reinstalling |
+| Model-catalog entries, history visibility, missing working directories, backups, or post-pairing API addresses | Usually change configuration or data without reinstalling |
 
 The same visible symptom, such as an unavailable browser or a missing model, may come from configuration or cache problems. Let the diagnosis determine the repair.
 

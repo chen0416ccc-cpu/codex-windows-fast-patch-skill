@@ -57,7 +57,7 @@ async function exercise(home, serialize) {
   const thread = { id, path: rollout, source: 'vscode', threadSource: 'user' };
   const calls = [];
   const parents = new Map();
-  let lastResume, onParent;
+  let lastResume, onParent, observe, onUnload;
   let active = false, loaded = true, failResume = false, retired = false;
   let forcedStatus, flags = [], turnReads = 0, afterRead;
   let lastTurn = () => ({ id: 'one', status: 'failed' });
@@ -65,6 +65,10 @@ async function exercise(home, serialize) {
     isLocal: true, hostId: 'local', initializedPlatformFamily: 'windows', initializedCodexHome: home,
     isEphemeralThreadId: () => false, sharedThreadIds: new Set(), subagentThreadIds: new Set(),
     captureRequestLifetime: () => () => assert(!retired, 'retired'),
+    registerInternalNotificationHandler: (fn, opts) => {
+      assert(opts.methods.includes('turn/completed') && opts.methods.includes('thread/status/changed'));
+      observe = fn;
+    },
     getUserSavedConfiguration: async () => ({ sqlite_home: home }),
     options: { prepareDesktopRequest: e => e.method.startsWith('thread/') ? Promise.resolve(e) : undefined },
     dispatchInternalRequest: async (e, opts) => {
@@ -102,6 +106,7 @@ async function exercise(home, serialize) {
           break;
         case 'thread/unsubscribe':
           assert(loaded && !active);
+          if (onUnload) await onUnload();
           loaded = false;
           result = { status: 'unsubscribed' };
           break;
@@ -159,7 +164,10 @@ async function exercise(home, serialize) {
   list.canChangeDefault = false;
   await assert.rejects(control({ op: 'policy', follow: true }), /受管理/);
   list.canChangeDefault = true;
+  loaded = false;
   await control({ op: 'policy', follow: true });
+  assert.equal(provider(), 'a', 'global change left unloaded history intact');
+  loaded = true;
   const started = await internal(start.method, start.params);
   assert.equal(started.request.modelProvider, 'b');
   assert.equal(started.extra, 42);
@@ -300,7 +308,7 @@ async function exercise(home, serialize) {
   await internal('turn/addUserMessage', user.params);
   assert.equal(provider(), 'b');
   await control({ op: 'restoreAll' });
-  assert.equal(provider(), 'b');
+  assert.equal(provider(), 'a', 'restore loaded bindings before sending');
   await queue(user);
   assert.equal(provider(), 'a');
   assert.equal((await control({ op: 'get', threadId: id })).route, null);
@@ -337,18 +345,19 @@ async function exercise(home, serialize) {
       if (status === 'changed') return { id: String(n), status: 'completed' };
       return { id: 'one', status };
     };
-    await assert.rejects(pin(), status === 'inProgress' ? /正在运行/ : /无法确认/);
+    if (status === 'inProgress') assert.equal((await pin()).phase, 'queued');
+    else await assert.rejects(pin(), /无法确认/);
     assert.equal(provider(), 'a');
     assert.equal(count('thread/unsubscribe'), stopped);
   }
   lastTurn = finished;
   flags = ['waitingOnApproval'];
-  await assert.rejects(pin(), /正在运行/);
+  assert.equal((await pin()).phase, 'queued');
   flags = [];
   for (const n of [1, 2]) {
     turnReads = 0;
     afterRead = k => { if (n === k) active = true; };
-    await assert.rejects(pin(), /正在运行/);
+    assert.equal((await pin()).phase, 'queued');
     assert(loaded && provider() === 'a');
     active = false;
     afterRead = undefined;
@@ -366,6 +375,8 @@ async function exercise(home, serialize) {
   assert.deepEqual(sent(), before);
   const pending = await current();
   assert(pending.current === 'a' && pending.effectiveId === 'b');
+  assert.equal(pending.phase, 'retry');
+  assert.equal(pending.issue, 'failed');
   failResume = false;
   forcedStatus = 'systemError';
   lastTurn = () => ({ id: 'two', status: 'interrupted' });
@@ -392,10 +403,73 @@ async function exercise(home, serialize) {
   retired = true;
   await assert.rejects(queue(user), /retired/);
   retired = false;
-  console.log('PASS busy, missing target, rollback, concurrent sends, wrapped resume, paused pins and lazy restore');
+  console.log('PASS busy, missing target, rollback, concurrent sends, wrapped resume, paused pins and live restore');
 
   await control({ op: 'restoreAll' });
   await queue(user);
+  const noReplay = sent();
+  // Probe progress before allowing the native core to release the thread.
+  let release;
+  const releasing = new Promise(resolve => {
+    onUnload = () => new Promise(done => { release = done; resolve(); });
+  });
+  const switching = pin();
+  await releasing;
+  const progress = await current();
+  assert.equal(progress.phase, 'switching');
+  assert.equal(progress.current, 'a');
+  assert.equal(progress.effectiveId, 'b');
+  onUnload = null;
+  release();
+  assert.equal((await switching).current, 'b');
+  assert.equal((await current()).phase, undefined);
+  const originalRule = () => control({ op: 'route', mode: 'original', threadId: id });
+  const complete = (method = 'turn/completed') => observe({ method, params: { threadId: id, status: { type: 'idle' } } });
+  const waitFor = async predicate => {
+    for (let i = 0; i < 100; ++i) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      if (await predicate()) return;
+    }
+    assert.fail('expected an automatic transition');
+  };
+  active = true;
+  assert.equal((await originalRule()).phase, 'queued');
+  assert.equal((await pin()).phase, undefined);
+  active = false;
+  complete();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(provider(), 'b');
+  active = true;
+  assert.equal((await originalRule()).phase, 'queued');
+  active = false;
+  complete('thread/status/changed');
+  complete();
+  await waitFor(() => provider() === 'a');
+  active = true;
+  assert.equal((await pin()).phase, 'queued');
+  active = false;
+  failResume = true;
+  complete();
+  await waitFor(async () => (await current()).phase === 'retry');
+  assert.equal(provider(), 'a');
+  failResume = false;
+  assert.equal((await pin()).current, 'b');
+  active = true;
+  await originalRule();
+  active = false;
+  retired = true;
+  complete();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  retired = false;
+  assert.equal(provider(), 'b', 'a retired connection cannot resume the thread');
+  active = true;
+  await originalRule();
+  active = false;
+  await waitFor(() => provider() === 'a');
+  assert.deepEqual(sent(), noReplay);
+  await control({ op: 'restoreAll' });
+  await queue(user);
+  console.log('PASS progress snapshot, deferred cancellation, coalesced events, offline fallback, failed rebind, retry, retired connection and no replay');
   const parentId = randomUUID();
   const parent = { ...thread, id: parentId, modelProvider: 'a', status: { type: 'active' } };
   parents.set(parentId, parent);
@@ -451,8 +525,8 @@ async function exercise(home, serialize) {
     assert.equal(lastResume.model, 'side-model');
   }
   await put(parentId, 'b');
-  await internal('thread/resume', { threadId: id, model: 'explicit' });
-  assert.equal(lastResume.model, 'explicit');
+  const supplied = await internal('thread/resume', { threadId: id, model: 'explicit' });
+  assert.equal(supplied.model, 'explicit');
   assert.equal(provider(), 'b');
   assert.equal((await current()).parentProvider, 'b');
   let reads = 0;

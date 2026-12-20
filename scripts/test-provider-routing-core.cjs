@@ -24,7 +24,7 @@ async function run(exe, scratch, option) {
     TEMP: path.join(lab, 'tmp'), TMP: path.join(lab, 'tmp'), LOCALAPPDATA: path.join(lab, 'local'), APPDATA: path.join(lab, 'appdata'),
     HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: 'localhost,127.0.0.1' });
   const seen = [], models = new Map(), wireModels = [];
-  let rejectNext = false;
+  let rejectNext = false, holdNext;
   const server = http.createServer((req, res) => {
     req.resume();
     if (!/^\/[abc]\/v1\/responses$/.test(req.url)) return res.writeHead(404).end();
@@ -47,7 +47,12 @@ async function run(exe, scratch, option) {
       { type: 'response.completed', response: { id, status: 'completed', output: [item],
         usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 } } }];
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-    res.end(events.map(e => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''));
+    const finish = () => res.end(events.map(e => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''));
+    if (holdNext) {
+      const hold = holdNext;
+      holdNext = undefined;
+      hold(finish);
+    } else finish();
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -59,6 +64,7 @@ async function run(exe, scratch, option) {
     const child = spawn(exe, ['app-server', '--stdio', '--log-dir', path.join(home, 'logs')], { cwd, env, windowsHide: true });
     child.stderr.resume();
     const pending = new Map();
+    let observe;
     function wait(key) {
       return new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(Error('Timed out: ' + key)), 25000);
@@ -69,6 +75,7 @@ async function run(exe, scratch, option) {
     const send = msg => child.stdin.write(JSON.stringify(msg) + '\n');
     createInterface({ input: child.stdout }).on('line', line => {
       const msg = JSON.parse(line);
+      if (msg.method) observe?.(msg);
       if (msg.method === 'turn/completed') pending.get('turn:' + msg.params.threadId)?.(msg.params.turn);
       if (msg.method && msg.id != null) send({ id: msg.id, error: { code: -32601, message: 'unknown' } });
       if (!msg.method) pending.get(msg.id)?.(msg);
@@ -76,6 +83,9 @@ async function run(exe, scratch, option) {
     const raw = request => { const reply = wait(request.id); send(request); return reply; };
     let seq = 0;
     const host = { hostId: 'local', isLocal: true, initializedPlatformFamily: 'windows', initializedCodexHome: home,
+      registerInternalNotificationHandler: (handler, filter) => {
+        observe = event => { if (filter.methods.includes(event.method)) handler(event); };
+      },
       isEphemeralThreadId: () => false, captureRequestLifetime: () => () => {}, options: {
         prepareDesktopRequest: e => /^(thread|turn)\//.test(e.method) ? Promise.resolve(e) : undefined
       },
@@ -123,6 +133,110 @@ async function run(exe, scratch, option) {
   }
   try {
     config('a');
+    if (!option || option === '--switch-only') {
+      let main, side;
+      await session(async ({ rpc, control, turn, start }) => {
+        const get = threadId => control({ op: 'get', threadId });
+        const select = (threadId, mode, provider) => control({ op: 'route', threadId, mode, provider });
+        const actual = async (threadId, expected) => {
+          const { thread } = await rpc('thread/read', { threadId, includeTurns: false });
+          assert.equal(thread.modelProvider, expected);
+          assert.equal((await get(threadId)).current, expected);
+        };
+        main = await start();
+        await turn(main, 'a');
+        const attach = async () => (await rpc('thread/fork', { threadId: main, threadSource: 'user',
+          attachToSource: true, excludeTurns: true, model: 'gpt-5.3-codex' })).thread.id;
+        side = await attach();
+        const pinned = await attach(), independent = await attach();
+        await select(pinned, 'fixed', 'c');
+        await select(independent, 'default');
+        await select(main, 'fixed', 'b');
+        await actual(main, 'b');
+        await actual(side, 'b');
+        await actual(pinned, 'c');
+        await actual(independent, 'a');
+        await control({ op: 'policy', follow: true });
+        await control({ op: 'default', provider: 'c' });
+        await actual(independent, 'c');
+        await actual(main, 'b');
+        await actual(side, 'b');
+        const applied = await select(main, 'inherit');
+        assert.equal(applied.current, 'c');
+        await actual(side, 'c');
+        await select(side, 'fixed', 'b');
+        await actual(side, 'b');
+        await select(side, 'default');
+        await actual(side, 'c');
+        await select(main, 'original');
+        await actual(main, 'a');
+        await actual(side, 'c');
+        await select(side, 'inherit');
+        await actual(side, 'a');
+        assert.equal(seen.length, 1, 'menu operations must not send any inference');
+        // Hold a real loopback response open. No synthetic "idle" or
+        // completion event: the isolated app-server has to publish both.
+        let release;
+        const paused = new Promise(resolve => { holdNext = send => { release = send; resolve(); }; });
+        const running = turn(main, 'a');
+        try {
+          await Promise.race([paused, running.then(() => { throw Error('turn was not held'); })]);
+          const first = await select(main, 'fixed', 'b');
+          assert.equal(first.phase, 'queued');
+          await actual(main, 'a');
+          await actual(side, 'b');
+          assert.equal((await select(main, 'original')).phase, undefined, 'cancel queued change');
+          await actual(side, 'a');
+          assert.equal((await select(main, 'inherit')).phase, 'queued');
+          await control({ op: 'default', provider: 'b' });
+          assert.equal((await get(main)).effectiveId, 'b');
+          await actual(main, 'a');
+          await actual(side, 'b');
+          await actual(independent, 'b');
+          await actual(pinned, 'c');
+          assert.equal(seen.length, 2);
+        } finally {
+          release?.();
+          await running;
+        }
+        const deadline = Date.now() + 5500;
+        let after;
+        do {
+          await new Promise(resolve => setTimeout(resolve, 40));
+          after = await get(main);
+        } while (after.current !== 'b' && Date.now() < deadline);
+        assert.equal(after.current, 'b', 'completion must rebind before another turn');
+        assert(!after.phase && !after.active);
+        assert.equal(seen.length, 2);
+        await turn(main, 'b');
+        await turn(side, 'b');
+        await control({ op: 'restoreAll' });
+        await actual(main, 'a');
+        await actual(side, 'a');
+        await actual(independent, 'a');
+        await actual(pinned, 'a');
+      });
+      await session(async ({ rpc, control, turn }) => {
+        await control({ op: 'policy', follow: true });
+        const cold = await control({ op: 'get', threadId: main });
+        assert.equal(cold.phase, 'cold');
+        assert.equal(cold.current, 'a');
+        assert.equal((await rpc('thread/loaded/list', {})).data.length, 0);
+        const now = await control({ op: 'route', threadId: main, mode: 'inherit' });
+        assert.equal(now.current, 'b');
+        assert.equal(now.phase, undefined);
+        assert.equal((await control({ op: 'get', threadId: side })).current, 'a');
+        assert.equal(seen.length, 4);
+        await turn(main, 'b');
+      });
+      assert.deepEqual(seen, ['a', 'a', 'b', 'b', 'b']);
+      console.log('PASS live rebind, three side modes, held turn, cancel, latest default, automatic completion, cold menu and no replay');
+      if (option === '--switch-only') return;
+      home = fs.mkdtempSync(path.join(lab, 'created-'));
+      env.CODEX_HOME = home;
+      config('a');
+      seen.length = 0;
+    }
     if (option !== '--recovery-only' && option !== '--side-only') {
       // A Desktop-created independent chat has an analytics tag even when
       // it has no spawn parent. Compare it with a normal chat after restart.
@@ -172,8 +286,9 @@ async function run(exe, scratch, option) {
         const { main, side } = pairs[1];
         await control({ op: 'route', threadId: main, mode: 'fixed', provider: 'c' });
         assert.equal((await get(side)).effectiveId, 'c');
+        assert.equal((await get(side)).current, 'c');
         await turn(side, 'c');
-        assert.equal((await get(main)).current, 'b');
+        assert.equal((await get(main)).current, 'c');
         const child = (await rpc('thread/fork', { threadId: main, threadSource: 'user', attachToSource: true,
           excludeTurns: true, modelProvider: 'a' })).thread;
         assert.equal(child.modelProvider, 'c');
@@ -228,11 +343,11 @@ async function run(exe, scratch, option) {
         await assert.rejects(control({ op: 'route', threadId: main, mode: 'default' }), /会话策略无效/);
         await set(main, 'b');
         const pending = await get(first);
-        assert(!pending.follow && !pending.route && pending.effectiveId === 'b' && pending.parentProvider === 'b');
-        assert.equal(pending.current, 'a');
+        assert(!pending.follow && pending.route?.mode === 'inherit' && pending.effectiveId === 'b' && pending.parentProvider === 'b');
+        assert.equal(pending.current, 'b', 'the attached chat must follow before the next send');
         await turn(first, 'b');
         pinned = await fork(true, 'b');
-        assert.equal((await get(main)).current, 'a', 'source must not be rebound by child');
+        assert.equal((await get(main)).current, 'b', 'source must not be rebound by child');
         await turn(pinned, 'b');
         const standalone = await fork(false, 'a');
         assert.equal((await get(standalone)).parentProvider, undefined);
@@ -304,7 +419,7 @@ async function run(exe, scratch, option) {
         assert.equal((await control({ op: 'get' })).exceptionCount, 0);
       });
       console.log('PASS independent default, parent and fixed choices, persistence and restore-all');
-      console.log('PASS attached fork, ordinary fork, pending source, sibling isolation, both modes, 404, no replay and restart:', seen.join(' → '));
+      console.log('PASS attached fork, ordinary fork, live source, sibling isolation, both modes, 404, no replay and restart:', seen.join(' → '));
       if (option === '--side-only') return;
       home = fs.mkdtempSync(path.join(lab, 'recovery-'));
       env.CODEX_HOME = home;
@@ -335,13 +450,14 @@ async function run(exe, scratch, option) {
       assert.equal(last.data[0].status, 'failed');
       assert.equal(last.data[0].items.length, 0);
       await turn(id, 'b');
-      // Cover a saved target that differs on retry without a fresh menu click.
+      // A live global default change also handles a terminal failed chat.
       await control({ op: 'route', threadId: id, mode: 'inherit' });
       rejectNext = true;
       await turn(id, 'a', true);
       await control({ op: 'default', provider: 'c' });
       const pending = await read();
-      assert(pending.failed && pending.current === 'a' && pending.effectiveId === 'c');
+      assert(!pending.failed && pending.current === 'c' && pending.effectiveId === 'c');
+      assert.equal(seen.length, count + 2, 'no automatic replay on a default change');
       await turn(id, 'c');
       assert.equal((await read()).current, 'c');
     });
@@ -351,7 +467,7 @@ async function run(exe, scratch, option) {
       await turn(failedChat, 'c');
     });
     assert.deepEqual(seen, ['a', 'a', 'b', 'a', 'c', 'c']);
-    console.log('PASS systemError: HTTP 404, direct rebind, no replay, one retry to B, pending retry to C and restart');
+    console.log('PASS systemError: HTTP 404, direct rebind, no replay, one retry to B, automatic rebind to C and restart');
     if (option === '--recovery-only') return;
     home = fs.mkdtempSync(path.join(lab, 'baseline-'));
     env.CODEX_HOME = home;
@@ -383,7 +499,7 @@ async function run(exe, scratch, option) {
       assert.equal(reopened.route.mode, 'inherit');
       assert.equal(reopened.effectiveId, 'b');
       assert((await rpc('thread/loaded/list', {})).data.includes(other));
-      assert.equal((await control({ op: 'get', threadId: other })).current, 'a');
+      assert.equal((await control({ op: 'get', threadId: other })).current, 'b');
       await turn(await start(), 'b');
       await control({ op: 'route', threadId: other, mode: 'fixed', provider: 'a' });
       await turn(other, 'a');
@@ -443,6 +559,9 @@ async function run(exe, scratch, option) {
         });
         assert.equal(result.status, 'ok');
         assert.equal((await control({ op: 'get' })).defaultId, 'b');
+        await assert.rejects(control({ op: 'syncDefault', provider: 'c' }), /策略在切换期间改变/);
+        await control({ op: 'syncDefault', provider: 'b' });
+        assert.equal((await control({ op: 'get', threadId: existing })).current, 'b');
         await turn(await start(), 'b');
         await turn(existing, 'b');
         if (target !== 'b') await control({ op: 'default', provider: target });

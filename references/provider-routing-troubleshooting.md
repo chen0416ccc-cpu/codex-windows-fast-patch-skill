@@ -6,7 +6,7 @@
 
 | 目标 | 操作 | 影响 |
 | --- | --- | --- |
-| 让旧会话在以后使用时跟随默认提供商 | 安装会话提供商切换补丁，打开「统一使用默认提供商」 | 普通本机会话在恢复、发送或处理队列时按规则切换。没有即时批量写库 |
+| 让旧会话跟随默认提供商 | 安装会话提供商切换补丁，打开「统一使用默认提供商」 | 已加载的空闲会话立即切换，运行中的任务结束后切换，未加载的历史会话下次使用时切换 |
 | 调整某一条持久侧边聊天 | 右键顶部标签、摘要中的条目或左侧栏置顶项 → 会话提供商 | 可选「跟随主会话」「跟随默认提供商」或固定到一家。只影响此侧聊 |
 | 单独固定或修复一条会话 | 侧栏右键或标题菜单 → 会话提供商 | 两种模式都能指定。首项清除覆盖，「固定到原提供商」保留例外 |
 | 一次性整理本地历史及归档 | 看 [独立统一会话](../SKILL.md#provider-history-sync) | 可在原版运行。先预演和备份，确认批量范围并停止写入后才执行 |
@@ -32,13 +32,31 @@ python -I -X utf8 .\scripts\diagnose-provider-routing.py --thread-id $ThreadId -
 | `config_default` 与 `config_model` | `config.toml` 的 `model_provider` 和 `model` | 两个独立选择。配置层可覆盖默认值，运行时以 `modelProvider/list.defaultProviderId` 为准 |
 | `policy.follow / mode / pin / original` | `cwfp-provider-routing-v1.sqlite` 中的 `policy`、`routes` | 开关、单条意愿和首次接管时的原 ID。旧版 `allow_pins=0` 会暂停固定，不可静默恢复 |
 | `index.provider / model` | `state_5.sqlite` 的 `threads` | 当前磁盘索引。与 `thread/read.modelProvider`、实际加载状态一起核实 |
-| `estimated_target / binding_differs` | 由基础配置和策略推算 | `true` 说明目标与索引不同。可能正在等待下次使用，也可能切换被拒。检查菜单和实时状态 |
+| `estimated_target / binding_differs` | 由基础配置和策略推算 | `true` 说明目标与索引不同。核对是否未加载、仍有任务、正在重载或切换失败。检查菜单和实时状态 |
 | `last_turn` | `thread_history_1.sqlite` 中按 `rollout_ordinal` 倒序的最后一轮 | 历史投影可能滞后。`failed` 不代表现在空闲，更不能拿它单独授权卸载 |
 | `recent_http_hints[].matches_target_host` | 可选日志与目标配置的主机名比对 | `true` 表示请求的主机名与**当前推算目标**一致。只有能可靠取到两边主机名时才提供。相同主机可以对应多个 ID。脚本不输出主机名、请求路径、参数和响应正文 |
 | `queued` | `queue_1.sqlite` 的 `queued_items` | 仅反映该会话仍在本机队列的条数。先确认是否已经提交，避免重复发送 |
 | `warnings / live_status` | 读取边界 | 缺库、锁定、旧表或目标不存在会降级。`null` 和 `unknown` 只表示未知，不能按 0 或空闲处理 |
 
 **选择顺序**　单独固定取指定 ID，固定到原提供商取首次记录的 ID。侧聊选「跟随默认提供商」时，`mode=default` 直接采用当前默认 ID，即使关闭统一也会跟随。没有单独指定的持久侧聊跟随主会话的目标 ID。其余普通会话在统一开启时取当前默认 ID，关闭时取原 ID。若从未接管过，则沿用原绑定。名称只是显示文字，重名时查主机名，再看 ID。同名同域名也可以对应不同的配置。禁用、已删除或受组织管理的目标应停止并请用户另选，不自动转发到其他服务。
+
+## 点选以后仍显示原提供商
+
+第八版只有确认结束的失败会话会立即重载。普通会话只保存策略，目标已经是 B 时再次点同一行还会被忽略。菜单中的「待切换」可能一直持续到下次恢复或发送。第九版区分下面几种情况。
+
+| 菜单 | 要核实的事实 | 处理 |
+| --- | --- | --- |
+| 切换中 | 正在核对、卸载或重新加载，旧值仍是最近一次确认的绑定 | 等待完成。应用内菜单自动刷新，Windows 原生菜单重新打开再看 |
+| 任务结束后切换 | 本轮仍在运行、等待审批或最后一轮仍在进行 | 保留本轮，允许改选。收到完成或空闲通知后，按最新设置切换 |
+| 立即切换 | 会话尚未加载，或旧版本保存的选择尚未应用 | 可直接点选。打开菜单查看不会改变绑定 |
+| 点击重试 | 切换未完成，可能是其他窗口占用、身份或路径改变、上轮结束状态无法确认 | 先核实原因。若自动恢复未完成，重新核对实时绑定和索引。重试只尝试更改绑定 |
+| 勾 | 读取到的提供商 ID 与所选规则的目标一致 | 仍需核对模型。菜单不会向目标服务发送测试消息 |
+
+1. 用 `thread/loaded/list` 的全部分页确定本连接的加载集合，按 ID 读取父级。改主会话后只同步继承这条规则的已加载侧聊。独立跟随默认值和固定到某家的侧聊保留选择。未加载的父级可能已固定，查询归属不需要唤醒它。全局切换不能扫描改写历史。手动选择某条未加载的会话时允许单独恢复并核验该条。
+2. 快捷入口调用 `modelProvider/default/set`。原生入口写入配置并通过读回检查后调用 `syncDefault`，后者只同步当前值，不能再次写默认配置。打开菜单的 `get` 也不能代替写入。
+3. 用客户端现有的 `registerInternalNotificationHandler` 接收 `turn/completed` 和 `thread/status/changed`。两种通知可以先后到达，且有时先于规则保存。按会话合并，只有尚有变更的会话才补查。每次重新核实连接、归属、活动标志、提供商列表和最新策略。用户改回当前值时撤销等待。失效连接和归档或删除的会话停止处理。恢复和发送入口继续复查，不能只依赖通知。
+4. Windows 上首次重载可能把同一绝对路径变成带 `\\?\` 前缀的形式。按 Windows 规则规范化后比较，同时核对 ID、归属、旧提供商与索引。仅因前缀变化报错还可能阻止回退。若冷启动时索引已经匹配，`turn/start` 仍要求先恢复未加载的会话，否则可能返回 `thread not found`。
+5. 用 `--switch-only` 测试真实核心和本机回环服务。保持一次响应未完成，切换、撤销、再次改选默认值，检查原任务没有中断，完成后在下次发送前读取实际绑定。再验证空闲侧聊、单独跟随、固定例外、冷启动和全量恢复。单看目标 ID 或下一条消息成功，无法判定切换时机。
 
 ## 独立会话显示读取失败
 
@@ -54,7 +72,7 @@ python -I -X utf8 .\scripts\diagnose-provider-routing.py --thread-id $ThreadId -
 
 主会话用 B，侧聊选了 B 支持的模型却向 A 发请求，可能得到 404。旧版把附属会话排除在外，又漏掉了侧聊创建请求。右侧模型选择与提供商绑定分开保存。先查实际请求主机和模型，避免反复更换模型或统一整个历史库。
 
-1. 用侧聊自己的 ID 运行只读诊断。`index.attached` 为真表示索引里有关联。`index.provider` 是侧聊当前绑定，`parent_estimated_target` 是主会话预计使用的提供商，`estimated_target` 还会考虑侧聊自己的指定。主会话待切换到 B 时，侧聊可先使用 B。关闭统一模式后，主会话单独指定的 B 仍有效。侧聊指定 C 时只有该侧聊用 C。侧聊选择「跟随默认提供商」时使用 `op=route,mode=default`，每次从 `modelProvider/list` 读取当前默认 ID。切勿调用更改全局默认值的 `op=default`。即使两种跟随目标暂时相同也要按模式显示唯一选中项。
+1. 用侧聊自己的 ID 运行只读诊断。`index.attached` 为真表示索引里有关联。`index.provider` 是侧聊当前绑定，`parent_estimated_target` 是主会话预计使用的提供商，`estimated_target` 还会考虑侧聊自己的指定。主会话要等任务结束后切到 B 时，跟随它的空闲侧聊可先使用 B。关闭统一模式后，主会话单独指定的 B 仍有效。侧聊指定 C 时只有该侧聊用 C。侧聊选择「跟随默认提供商」时使用 `op=route,mode=default`，每次从 `modelProvider/list` 读取当前默认 ID。切勿调用更改全局默认值的 `op=default`。即使两种跟随目标暂时相同也要按模式显示唯一选中项。
 2. 用 `thread/read` 的 `attachedToThreadId` 与 `threads.attached_thread_parent_id` 交叉确认。普通分叉也有 `forkedFromId`，子代理使用 `parentThreadId`。遇到 `parent_unavailable`、`invalid_attachment` 或 `attachment_cycle_or_depth`，先核对主会话和归档状态，禁止猜测默认值或批量修复。磁盘判断无法确认共享、托管和运行中限制。
 3. 新建持久侧聊时，`thread/fork` 的 `threadId` 是来源会话。仅对本机用户的 `attachToSource:true` 传入目标 `modelProvider`，保留外层 `params.request` 及模型。勿改来源会话。已有侧聊即使没有单独规则且统一关闭，也要查主会话。恢复、发送和队列入口复查关联、原绑定和目标。策略或关联改变时停止本次转发。
 4. 若重启后侧聊模型变成全局模型，检查冷恢复的 `thread/resume`。即使提供商未变化，省略模型也可能回到全局值。内部重绑和外部恢复都要保留侧聊模型，显式模型优先。测试时让侧聊与全局选不同的模型，核实回环服务收到的模型名和路径。不要向真实服务重发旧消息。
@@ -75,7 +93,7 @@ python -I -X utf8 .\scripts\diagnose-provider-routing.py --thread-id $ThreadId -
 | --- | --- |
 | 400、404、`modelNotFound` | 核对出错时间、实际目标 ID、请求所用模型和服务支持的模型 ID。400 还可能是参数或协议问题，404 也可能是路径或网关部署问题。切换提供商不会替换模型。只在需要时单独调整模型，并说明界面可能写回共享配置 |
 | 原先有上游错误，之后每次立即出现「会话正在运行」 | 若没有新上游记录，最后一轮已失败且队列为空，检查 `systemError` 被当成 `active` 的旧版缺陷。按下节验证，禁止清空历史、删队列或批量迁移 |
-| 菜单已选 B，索引还是 A | 「当前使用 A」或「任务中使用 A」说明实际绑定，「待切换」标明下一目标。普通会话下次使用再切换。上一轮失败时，可重新点待切换目标。生效后显示勾。只看菜单勾不能证明上游接受模型 |
+| 菜单已选 B，索引还是 A | 先看当前使用的 A 与目标 B。切换中等待读回，运行中等本轮结束，未打开的会话可点「立即切换」。失败时核对原因后点「点击重试」。勾只表示本机绑定与选择一致，需另外核实目标服务支持的模型 |
 | 仍有活动任务或等待授权 | 让该轮继续使用原提供商。换供应商的发送或入队可能被拒，任务结束后再试。不要强制取消、重启或清空审批 |
 | 自动恢复未完成、路径不符、被其他窗口占用 | 暂停重试并重新读取目标 ID、路径、绑定、加载列表和策略。确认是否有第二个窗口、切换过连接或自定义数据库目录。先保全当前数据，只处理这条会话 |
 | `Cannot serialize value`，尤其是设置过单条例外后才出现 | `node:sqlite` 的行对象没有普通原型。Desktop 的序列化器会拒绝嵌套的这种对象。显式拣选字段构造普通对象，再用实际构建的序列化器测试读取、保存、重开、恢复 |
@@ -91,7 +109,7 @@ python -I -X utf8 .\scripts\diagnose-provider-routing.py --thread-id $ThreadId -
 2. 对 `systemError` 调用 `thread/turns/list`，参数用 `{threadId, sortDirection: "desc", limit: 1, itemsView: "notLoaded"}`。只取一轮元数据。该构建接受 `failed`、`interrupted`、`completed` 三种终态。没有轮次 ID、`inProgress`、未知枚举、读取失败均不放行。
 3. 再读线程。已加载的失败会话在取消订阅前复查同一个轮次和状态，确认身份、路径、绑定未漂移。等待真正卸载。`thread_unload_delay_secs=0` 只缩短普通本机会话取消订阅后的延迟，不能终止正在运行的任务。
 4. 仅对 ID、原绑定、归档标记和路径都匹配的单行做事务更新。原生 `thread/resume` 指定目标并核对实际返回值。失败时尝试恢复原绑定和订阅。若回退也失败，明确提示重新核查，禁止沿旧路由继续发送。
-5. 菜单只保存选择，符合条件的失败会话立即重载。菜单不调用发送，也不重放历史。用户紧接着点重试时，同一会话的请求等待那次绑定完成。失败则拦下该次发送。已有待切换策略也在恢复、发送和队列入口复查。
+5. 菜单保存规则后立即切换空闲会话和已确认结束的失败会话。菜单不调用发送，也不重放历史。用户紧接着点重试时，同一会话的请求等待那次绑定完成。失败则拦下该次发送。在恢复、发送和队列入口复查已有策略。
 6. 两条入口都要测。Desktop 的客户端队列和内部扩展请求走不同分发路径。`thread/start`、`thread/fork`、`thread/resume` 可能包在 `params.request` 里，保留外层选项。内部探测要避免再进入路由。另测 `turn/start`、`turn/addUserMessage`、`thread/queue/add` 和 `thread/queue/start`。勿把其他线程的状态或响应串到本线程。
 
 ## 安装与中断后的处理
@@ -105,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 ```
 
 - 使用专项入口 `-OnlyProviderRouting`。脚本按本机已注册程序构建，其他人拿到完整 Skill 即可使用。Node 需支持 `node:sqlite`，Python 需 3.11 以上。SDK 的 `makeappx.exe` 和 `signtool.exe` 需可用并核查微软签名。缺工具时才在获得下载许可后加 `-InstallPrerequisites`。建议用有足够空间的本地短路径作为 `-DataRoot`。不要把其他人已签名的 MSIX、证书或个人备份当成通用发布包。
-- 当前识别 Windows x64 `26.1215.5372` 系列的指定字节。`stock`、`v1` 至 `v7` 可升级，`already-patched` 表示六处均已匹配，无需重装。版本号相同也要比对模块摘要。第八版按第七版六个完整模块的摘要验证输入。第七版更新宿主、会话菜单、两份侧聊菜单，以及设置和左下角菜单中的说明。第六版输入里的设置和左下角菜单仍是 v4。
+- 当前识别 Windows x64 `26.1215.5372` 系列的指定字节。`stock`、`v1` 至 `v8` 可升级，`already-patched` 表示六处均已匹配，无需重装。版本号相同也要比对模块摘要。第九版增加第八版六个完整模块的摘要，并同步扩展安装预演、签名包验证和版本组合测试。第七版更新宿主、会话菜单、两份侧聊菜单，以及设置和左下角菜单中的说明。第六版输入里的设置和左下角菜单仍是 v4。
 - 旧版菜单只有两个补丁位置，第五版有三个。先按已知旧摘要和边界还原，再对原始模块校验。遇到 `Unsupported`、`Mixed`、锚点缺失或重复时停止。用对应版本的干净原件核实新旧调用语义、序列化方式、受支持的 RPC 和菜单渲染，再补精确版本与测试。不要只改白名单里的哈希，或把其他补丁覆盖掉。
 - 为测试和正式打包使用不同目录。旧版 `test-asar-integrity.ps1` 收尾时会清理传入目录，共用目录可能导致 MakeAppx 报 `0x80070002`。新版只清理自己创建的子目录。若遇到文件缺失，先核对源程序，重新生成并验证更新包和回退包。
 - 打包前核对 `app.asar` 和 `webview.asar`，检查启动器 `ChatGPT.exe` 的两个完整性记录。更新后核心 `app\resources\codex.exe` 应保持原样。回退包要与部署前程序内容一致，版本号高于更新包。程序回退与会话数据恢复分开处理。自定义索引目录须另外核实备份覆盖范围。
@@ -138,6 +156,7 @@ node .\scripts\test-provider-routing-versions.cjs
 node .\scripts\test-provider-routing.cjs $lab "$res\app.asar"
 node .\scripts\test-provider-routing-menu.cjs "$res\app.asar"
 node .\scripts\test-provider-routing-thread-menu.cjs "$res\app.asar"
+node .\scripts\test-provider-routing-core.cjs "$res\codex.exe" $lab --switch-only
 node .\scripts\test-provider-routing-core.cjs "$res\codex.exe" $lab --created-only
 node .\scripts\test-provider-routing-core.cjs "$res\codex.exe" $lab --side-only
 node .\scripts\test-provider-routing-core.cjs "$res\codex.exe" $lab --recovery-only
@@ -149,6 +168,6 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\test-provide
 
 若打包提示找不到 `makeappx.exe`，先查运行目录中的临时 SDK 缓存。安装入口会为每次打包单独设置 `TEMP` 和 `TMP`，上一轮缓存未必可见。使用已核实来源的同版本 x64 工具及配套文件，校验 `makeappx.exe` 和 `signtool.exe` 的 Microsoft Corporation 签名。需要下载时使用入口的 `-InstallPrerequisites` 选项。保留原日志，确认此前没有生成有效包或启动安装器。
 
-有各版本 `resources` 目录时，给 `test-provider-routing-versions.cjs` 追加 `"stock=$stockDir" "v7=$oldDir" "current=$newDir"` 等实际路径。它逐模块验证升级输出一致，改坏一个字节必须拒绝。不传目录只测试版本组合。菜单测试读取并运行包内注入的描述代码。可选的 `test-provider-routing-ui.py` 依赖 Chrome 和 Python Playwright，只验证设置及旧对话框夹具。
+有各版本 `resources` 目录时，给 `test-provider-routing-versions.cjs` 追加 `"stock=$stockDir" "v8=$oldDir" "current=$newDir"` 等实际路径。它逐模块验证升级输出一致，改坏一个字节必须拒绝。不传目录只测试版本组合。菜单测试读取并运行包内注入的描述代码。可选的 `test-provider-routing-ui.py` 依赖 Chrome 和 Python Playwright，只验证设置及旧对话框夹具。
 
 **验收顺序**　先把主会话固定到 B，第一条侧聊跟随主会话，第二条跟随默认，第三条单独固定。全局默认从 A 切到 C，验证第一条保持 B、第二条从 A 变 C、第三条保持固定。分别关闭统一、重启、取消覆盖并再次验证。再让 A 对模拟消息返回 404。固定 B，核对加载后的实际绑定已变，菜单操作产生的推理请求数为 0。模拟用户主动重试，B 只接收 1 次。再测失败轮次变化、读取失败、运行中、无法恢复、待选目标、另一条会话、重启和取消覆盖。真实界面、模拟请求、静态包检查与用户实际服务分别报告。没有真实网络证据时，不能声称外部供应商已经收到了消息。

@@ -9,6 +9,9 @@ function createProviderRouter(host) {
   const pending = new Map();
   const locks = new Set();
   const assignments = new Map();
+  const switching = new Map();
+  const deferred = new Map();
+  const failures = new Map();
   const threadId = value => typeof value === 'string' &&
     /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
   const valid = value => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,200}$/.test(value);
@@ -85,6 +88,7 @@ function createProviderRouter(host) {
     check(list.canChangeDefault === true, '模型提供商受管理，无法修改会话绑定。');
   }
   const normalize = v => path.resolve(v.replace(/^\\\\\?\\/, '')).toLowerCase();
+  const samePath = (a, b) => !!a && !!b && path.isAbsolute(a) && path.isAbsolute(b) && normalize(a) === normalize(b);
   const excluded = id => host.isEphemeralThreadId(id) || host.subagentThreadIds?.has(id) ||
     host.sharedThreadIds?.has(id);
   const created = t => t.threadSource === 'agent_created_thread';
@@ -184,7 +188,7 @@ function createProviderRouter(host) {
   }
   async function control(ctx, cmd) {
     const id = cmd.threadId;
-    check(['get', 'policy', 'route', 'restoreAll', 'default'].includes(cmd.op) &&
+    check(['get', 'policy', 'route', 'restoreAll', 'default', 'syncDefault'].includes(cmd.op) &&
       (id == null || threadId(id)) && (!id || ['get', 'route'].includes(cmd.op)), '不支持的策略请求。');
     let list = await ctx.rpc('modelProvider/list');
     let policy = state(id);
@@ -205,30 +209,34 @@ function createProviderRouter(host) {
       list = await ctx.rpc('modelProvider/list');
       check(result?.status === 'ok' && list.defaultProviderId === providerId,
         '默认提供商未生效，请检查设置后重新加载。');
+    } else if (cmd.op === 'syncDefault') {
+      // Native settings already performed and verified the versioned write.
+      check(available(list, cmd.provider) === list.defaultProviderId, changedRule);
     } else if (cmd.op === 'route') {
       check(thread && (['inherit', 'fixed', 'original'].includes(cmd.mode) ||
         (cmd.mode === 'default' && thread.attachedToThreadId)), '会话策略无效。');
       const provider = cmd.mode === 'fixed' ? available(list, cmd.provider) : null;
       const choice = { mode: cmd.mode, provider, original: policy.route?.original || thread.modelProvider };
-      const destination = available(list, (await resolve(ctx, thread, { ...policy, route: choice }, list)).effectiveId);
+      const binding = await resolve(ctx, thread, { ...policy, route: choice }, list);
+      available(list, binding.effectiveId);
       policy = state(id, db => db.prepare('INSERT INTO routes(id,original,mode,provider) VALUES(?,?,?,?) ' +
         'ON CONFLICT(id) DO UPDATE SET mode=excluded.mode,provider=excluded.provider')
         .run(id, thread.modelProvider, cmd.mode, provider));
-      // Explicitly rebind a failed chat when safe. Never send or replay a user
-      // message from a menu action. Other conversations keep lazy activation.
-      if (thread.status?.type === 'systemError' && destination !== thread.modelProvider) {
-        await switchThread(ctx, thread, destination, {});
-        const refreshed = await inspect(ctx, id);
-        check(eligible(refreshed) && sameOwner(thread, refreshed), ownerError);
-        thread = refreshed;
-        policy = state(id);
-        list = await ctx.rpc('modelProvider/list');
-        allowed(list);
-        check(thread.modelProvider === destination && (await resolve(ctx, thread, policy, list)).effectiveId === destination,
-          '切换后的绑定与选择不符，请重新打开会话菜单核对。');
-      }
+      return applySelection(ctx, thread, policy, list, binding);
     }
     if (!id) policy = state(null, undefined, true);
+    return describe(thread, policy, list, thread ? await resolve(ctx, thread, policy, list) : {});
+  }
+  function describe(thread, policy, list, binding, phase) {
+    const id = thread?.id;
+    const mismatch = id && thread.modelProvider !== binding.effectiveId;
+    const waiting = deferred.get(id);
+    const failure = failures.get(id);
+    if (mismatch && !phase) {
+      if (waiting) phase = 'queued';
+      else if (failure && (!failure.target || failure.target === binding.effectiveId)) phase = 'retry';
+      else phase = thread.status?.type === 'notLoaded' ? 'cold' : 'ready';
+    }
     // Expose only a hostname and optional port. Paths and query strings may contain private data.
     const summary = ({ id, name, baseUrl }) => {
       let host = '';
@@ -242,30 +250,39 @@ function createProviderRouter(host) {
     };
     return { ...policy, current: thread?.modelProvider, active: thread?.status?.type === 'active',
       failed: thread?.status?.type === 'systemError',
-      ...(thread ? await resolve(ctx, thread, policy, list) : {}),
+      ...binding, phase, issue: phase === 'retry' ? failure.reason : undefined,
       defaultId: list.defaultProviderId, managed: list.canChangeDefault !== true,
       providers: list.data.filter(p => valid(p.id)).map(summary) };
   }
+  // Enumerate only the current connection. A global selection must never
+  // resume every historical conversation or iterate the whole history index.
   async function loaded(ctx, id) {
+    const ids = new Set();
     let cursor = null;
     const visited = new Set();
     do {
       check(!visited.has(cursor), '会话加载列表分页异常。');
       visited.add(cursor);
       const page = await ctx.rpc('thread/loaded/list', { cursor });
-      if (page.data.includes(id)) return true;
+      if (id && page.data.includes(id)) return true;
+      if (!id) for (const value of page.data) if (threadId(value) && !excluded(value)) ids.add(value);
       cursor = page.nextCursor;
     } while (cursor);
-    return false;
+    return id ? false : ids;
   }
   // systemError is a sticky thread state. Only its latest *terminal* turn
   // proves inactivity. Query metadata alone; never materialize conversation text.
   const running = '会话正在运行，完成后再试。';
   const uncertain = '无法确认上一轮任务已结束，未切换提供商。请刷新会话后重试。';
+  // Only locally verified activity may defer an operation. An RPC error
+  // with the same text must never be mistaken for a running turn.
+  function idle(ok) {
+    if (!ok) throw Object.assign(Error(running), { busyTurn: true });
+  }
   function checkInactive(thread) {
     const status = thread.status;
-    check(status?.type !== 'active' && !thread.activeTurnId && !thread.currentTurnId &&
-      !(Array.isArray(status?.activeFlags) && status.activeFlags.length), running);
+    idle(status?.type !== 'active' && !thread.activeTurnId && !thread.currentTurnId &&
+      !(Array.isArray(status?.activeFlags) && status.activeFlags.length));
     check(status?.activeFlags == null || Array.isArray(status.activeFlags), uncertain);
   }
   async function switchable(ctx, thread, cold, previousTurn) {
@@ -280,12 +297,12 @@ function createProviderRouter(host) {
       });
     } catch { throw Error(uncertain); }
     const last = Array.isArray(page?.data) && page.data.length === 1 && page.data[0];
-    check(last?.status !== 'inProgress', running);
+    idle(last?.status !== 'inProgress');
     check(typeof last?.id === 'string' && last.id && ['failed', 'interrupted', 'completed'].includes(last.status) &&
       (!previousTurn || last.id === previousTurn), uncertain);
     const now = await inspect(ctx, thread.id);
     checkInactive(now);
-    check(eligible(now) && sameOwner(thread, now) && now.modelProvider === thread.modelProvider && now.path === thread.path &&
+    check(eligible(now) && sameOwner(thread, now) && now.modelProvider === thread.modelProvider && samePath(now.path, thread.path) &&
       ['systemError', 'idle'].includes(now.status?.type), uncertain);
     return last.id;
   }
@@ -293,7 +310,7 @@ function createProviderRouter(host) {
     const id = thread.id;
     if (!await loaded(ctx, id)) return false;
     const t = await inspect(ctx, id);
-    check(eligible(t) && sameOwner(thread, t) && t.path === thread.path && t.modelProvider === expected, '会话路径或绑定已改变，请重新打开。');
+    check(eligible(t) && sameOwner(thread, t) && samePath(t.path, thread.path) && t.modelProvider === expected, '会话路径或绑定已改变，请重新打开。');
     await switchable(ctx, t, false, previousTurn);
     ctx.guard();
     const result = await ctx.rpc('thread/unsubscribe', { threadId: id });
@@ -339,11 +356,15 @@ function createProviderRouter(host) {
     let detached = false, changed = false;
     try {
       await unload(ctx, thread, () => { detached = true; }, lastTurn, old);
-      if (lastTurn) check(!await loaded(ctx, id), '会话已被其他窗口重新加载，请稍后重试。');
+      check(!await loaded(ctx, id), '会话已被其他窗口重新加载，请稍后重试。');
       ctx.guard();
       update(file, thread, old, target);
       changed = true;
       await resume(target);
+      const actual = await inspect(ctx, id);
+      check(eligible(actual) && sameOwner(thread, actual) && samePath(actual.path, thread.path) &&
+        actual.modelProvider === target, '重新加载后绑定不符。');
+      return actual;
     } catch (error) {
       try {
         ctx.guard();
@@ -362,6 +383,182 @@ function createProviderRouter(host) {
       if (localReasons.includes(error?.message)) throw error;
       throw Error('未转发请求，已保留原绑定 ' + old + '。请重新打开菜单核对后重试。');
     }
+  }
+  function forget(id) {
+    clearTimeout(deferred.get(id)?.timer);
+    deferred.delete(id);
+    failures.delete(id);
+  }
+  function rememberFailure(id, target, error) {
+    forget(id);
+    // Keep only safe, local reason codes in memory. RPC messages may include URLs.
+    const message = String(error?.message || '');
+    const reason = message === uncertain ? 'uncertain' : message === ownerError ? 'owner' :
+      message === changedRule ? 'changed' : message?.startsWith('未转发请求，自动恢复未完成') ? 'rollback' :
+      message?.includes('其他窗口') ? 'window' : message?.includes('路径或绑定') ? 'index' : 'failed';
+    failures.set(id, { target, reason });
+    if (failures.size > 256) failures.delete(failures.keys().next().value);
+  }
+  function assign(id, task) {
+    check(!locks.has(id) && !assignments.has(id), '会话正在切换，请稍后再试。');
+    const result = Promise.resolve().then(task).finally(() => assignments.delete(id));
+    assignments.set(id, result);
+    return result;
+  }
+  // Save the rule first. A turn immediately after the click joins this exact
+  // assignment. Do not send, replay, cancel or clear any conversation items.
+  async function applySelection(ctx, thread, policy, list, binding, recheck = false) {
+    const id = thread.id, target = binding.effectiveId;
+    forget(id);
+    if (thread.modelProvider === target) return describe(thread, policy, list, binding);
+    switching.set(id, describe(thread, policy, list, binding, 'switching'));
+    try {
+      available(list, target);
+      const actual = await switchThread(ctx, thread, target, thread.model ? { model: thread.model } : {});
+      const providers = await ctx.rpc('modelProvider/list');
+      allowed(providers);
+      const latest = state(id);
+      const resolved = await resolve(ctx, actual, latest, providers);
+      check(available(providers, resolved.effectiveId) === target, changedRule);
+      return describe(actual, latest, providers, resolved);
+    } catch (error) {
+      if (!error?.busyTurn) {
+        rememberFailure(id, target, error);
+        throw error;
+      }
+      // The status can change just before unsubscribe. Always check again
+      // after completion, even if the notification raced this assignment.
+      deferred.set(id, { ctx, owner: thread.attachedToThreadId ?? null });
+      wake(id, recheck ? 10000 : 300);
+      return describe(thread, policy, list, binding, 'queued');
+    } finally {
+      switching.delete(id);
+    }
+  }
+  // Timers carry only a connection lifetime and an ID. Resolve the rule,
+  // ownership and live default again, never a target captured before the turn.
+  function wake(id, delay) {
+    const entry = deferred.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(async () => {
+      if (entry !== deferred.get(id)) return;
+      try {
+        entry.ctx.guard();
+        if (locks.has(id) || assignments.has(id)) return wake(id, 250);
+        await assign(id, () => refreshOne(entry.ctx, id, entry.scope, entry));
+      } catch (error) {
+        if (deferred.get(id) !== entry) return;
+        try { entry.ctx.guard(); } catch { return forget(id); }
+        if (error?.message === '主会话正在切换，请稍后再试。' || error?.message === changedRule) {
+          return wake(id, 250);
+        }
+        rememberFailure(id, undefined, error);
+      }
+    }, delay);
+    entry.timer.unref?.();
+  }
+  host.registerInternalNotificationHandler?.(event => {
+    const id = event.params?.threadId;
+    if (event.method === 'thread/deleted' || event.method === 'thread/archived') return forget(id);
+    if (event.method === 'turn/completed' || ['idle', 'systemError'].includes(event.params?.status?.type)) wake(id, 0);
+  }, { methods: ['turn/completed', 'thread/status/changed', 'thread/archived', 'thread/deleted'] });
+
+  async function refreshOne(ctx, id, scope, entry) {
+    if (excluded(id)) return forget(id);
+    const thread = await inspect(ctx, id);
+    if (!eligible(thread)) return forget(id);
+    if (entry) check((thread.attachedToThreadId ?? null) === entry.owner, ownerError);
+    if (scope && (thread.status?.type === 'notLoaded' ||
+        (thread.attachedToThreadId ?? null) !== scope.owner)) return forget(id);
+    const owner = thread.attachedToThreadId;
+    if (owner && (assignments.has(owner) || locks.has(owner))) {
+      if (!entry) deferred.set(id, { ctx, owner, scope });
+      return wake(id, 250);
+    }
+    const list = await ctx.rpc('modelProvider/list');
+    allowed(list);
+    if (entry && deferred.get(id) !== entry) return;
+    const policy = state(id);
+    if (scope && !scope.matches(policy)) return forget(id);
+    const binding = await resolve(ctx, thread, policy, list);
+    return applySelection(ctx, thread, policy, list, binding, !!entry);
+  }
+  // Match only live descendants that inherit the changed rule. The index
+  // narrows the candidates, then thread/read independently verifies ownership.
+  async function refreshLoaded(ctx, cmd) {
+    const ids = await loaded(ctx);
+    ids.delete(cmd.threadId);
+    if (!ids.size) return 0;
+    const file = await indexFile(ctx);
+    const owners = database(file, db => {
+      const read = db.prepare('SELECT attached_thread_parent_id AS owner FROM threads WHERE id=? AND archived=0');
+      const result = new Map();
+      for (const child of ids) {
+        // A side chat can be loaded while its pinned parent is cold. Read
+        // ancestry by key without loading its conversation or changing it.
+        let id = child;
+        for (let depth = 0; depth <= 8 && threadId(id) && !result.has(id); depth++) {
+          const row = read.get(id);
+          if (!row) break;
+          result.set(id, row.owner);
+          id = row.owner;
+        }
+      }
+      return result;
+    }, false, true);
+    function affected(id, policy, depth = 0) {
+      if (depth > 8 || excluded(id)) return false;
+      const mode = policy.route?.mode || 'inherit';
+      if (mode === 'default') return cmd.op === 'default' || cmd.op === 'syncDefault';
+      if (mode !== 'inherit') return false;
+      const owner = owners.get(id);
+      if (!owner) return cmd.op === 'policy' || cmd.op === 'restoreAll' || (!cmd.threadId && policy.follow);
+      if (owner === cmd.threadId) return true;
+      return owners.has(owner) && affected(owner, state(owner), depth + 1);
+    }
+    let errors = 0;
+    // Release the parent's assignment before visiting any children. An
+    // unrelated slow or failed chat must never cancel another selection.
+    const ordered = [...owners].filter(([id]) => ids.has(id)).sort((a, b) => Number(!!a[1]) - Number(!!b[1]));
+    for (const [id, owner] of ordered) {
+      ctx.guard();
+      try {
+        if (!affected(id, state(id))) continue;
+        if (assignments.has(id)) await assignments.get(id).catch(() => {});
+        const scope = { owner, matches: policy => affected(id, policy) };
+        if (locks.has(id)) {
+          // A send already owns the thread. Recheck after preparation rather
+          // than racing its resume or discarding the changed rule.
+          if (!deferred.has(id)) deferred.set(id, { ctx, scope, owner });
+          wake(id, 300);
+          continue;
+        }
+        await assign(id, () => refreshOne(ctx, id, scope));
+      } catch { errors++; }
+    }
+    return errors;
+  }
+  async function execute(cmd) {
+    const ctx = context(), id = cmd.threadId;
+    if (cmd.op === 'get' && id && assignments.has(id)) {
+      if (switching.has(id)) return switching.get(id);
+      await assignments.get(id).catch(() => {});
+      ctx.guard();
+    }
+    const result = cmd.op === 'route' && threadId(id) ?
+      await assign(id, () => control(ctx, cmd)) : await control(ctx, cmd);
+    if (cmd.op !== 'get') {
+      // Bound the foreground wait. Large sets continue on the live connection,
+      // with the same per-thread locks and final send-time validation.
+      let timer;
+      try {
+        result.syncErrors = await Promise.race([refreshLoaded(ctx, cmd).catch(() => 1),
+          new Promise(resolve => { timer = setTimeout(() => resolve(undefined), 2200); })]);
+      } finally { clearTimeout(timer); }
+      ctx.guard();
+    }
+    return result;
   }
   async function route(request, id, policy) {
     const ctx = context();
@@ -384,16 +581,28 @@ function createProviderRouter(host) {
     allowed(list);
     const target = available(list, (await resolve(ctx, thread, policy, list)).effectiveId);
     // A fork references the source. Never switch it or write a child rule here.
+    let bound = thread;
     if (!fork && target !== thread.modelProvider) {
-      await switchThread(ctx, thread, target, method === 'thread/resume' ? params : {});
+      bound = await switchThread(ctx, thread, target, method === 'thread/resume' ? params : {});
+    } else if (method === 'turn/start' && thread.status?.type === 'notLoaded') {
+      // A pin may already match the index after restart. A direct start
+      // still needs a loaded thread even when no binding change is needed.
+      const result = await ctx.rpc('thread/resume', resumeOptions(thread, {
+        threadId: id, excludeTurns: true, ...(thread.model ? { model: thread.model } : {})
+      }, target));
+      check(result.thread?.id === id && sameOwner(thread, result.thread) &&
+        result.thread.modelProvider === target, '重新加载后绑定不符。');
+      bound = await inspect(ctx, id);
+      check(samePath(thread.path, bound.path) && bound.modelProvider === target, changedRule);
     }
     const actual = await ctx.rpc('modelProvider/list');
     allowed(actual);
-    const current = thread.attachedToThreadId ? await inspect(ctx, id) : thread;
+    const current = thread.attachedToThreadId ? await inspect(ctx, id) : bound;
     check(eligible(current) && sameOwner(thread, current) &&
       (!thread.attachedToThreadId || fork || current.modelProvider === target), ownerError);
     const latest = state(id);
     check(available(actual, (await resolve(ctx, current, latest, actual)).effectiveId) === target, changedRule);
+    if (!fork) forget(id);
     if (!fork && latest.route?.mode === 'inherit' && !latest.follow && latest.route.original === target) {
       state(id, db => db.prepare("DELETE FROM routes WHERE id=? AND mode='inherit' AND original=?").run(id, target));
     }
@@ -413,16 +622,7 @@ function createProviderRouter(host) {
       return request;
     }
     if (cmd) {
-      const editing = cmd.op === 'route' && threadId(cmd.threadId);
-      if (editing) check(!locks.has(cmd.threadId) && !assignments.has(cmd.threadId), '会话正在切换，请稍后再试。');
-      if (cmd.op === 'get' && assignments.has(cmd.threadId)) {
-        await assignments.get(cmd.threadId).catch(() => {});
-      }
-      const operation = control(context(), cmd);
-      if (editing) assignments.set(cmd.threadId, operation);
-      let result;
-      try { result = await operation; }
-      finally { if (editing) assignments.delete(cmd.threadId); }
+      const result = await execute(cmd);
       const key = String(request.id);
       const timer = setTimeout(() => pending.delete(key), 30000);
       timer.unref?.();
