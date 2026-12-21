@@ -1,0 +1,55 @@
+[
+  {
+    "kind": "global-state",
+    "file": "early-bootstrap-928-637412daeb80e1d4.js",
+    "sha256": [
+      "5aa63264f39be9623f7e4e86cfe0e135be16745197cc574d2a0e0bf9924bf10a"
+    ],
+    "edits": [
+      [
+        "function eW(e){if(!(0,i.existsSync)(e)&&!(0,i.existsSync)(e+\".bak\"))return new Map;let t=eK(e);if(null!=t)return t;let r=eK(`${e}.bak`);return null!=r?(eI().warning(\"Loaded global state from backup\",{safe:{},sensitive:{}}),r):new Map}",
+        "function eW(e){let t=eK(e);if(null!=t)return t;let r=eK(`${e}.bak`);if(null!=r)return eI().warning(\"Loaded global state from backup\",{safe:{},sensitive:{}}),r;let codexDir=(0,s.dirname)(e),codexPrefix=`.${(0,s.basename)(e)}.tmp-`,a=`.${(0,s.basename)(e)}.bak.tmp-`,l=[];try{for(let e of(0,i.readdirSync)(codexDir)){if(!e.startsWith(codexPrefix)&&!e.startsWith(a))continue;let t=(0,s.join)(codexDir,e);try{let e=(0,i.lstatSync)(t);e.isFile()&&l.push({path:t,mtime:e.mtimeMs})}catch{}}}catch{}for(let e of l.sort((e,t)=>t.mtime-e.mtime)){let t=eK(e.path);if(null!=t)return eI().warning(\"Recovered global state from interrupted write\",{safe:{},sensitive:{}}),t}return new Map}"
+      ],
+      [
+        "(0,i.writeFileSync)(r,t,\"utf8\")",
+        "(0,i.writeFileSync)(r,t,{encoding:\"utf8\",flush:!0})"
+      ],
+      [
+        "(0,a.writeFile)(r,t,\"utf8\")",
+        "(0,a.writeFile)(r,t,{encoding:\"utf8\",flush:!0})"
+      ]
+    ]
+  },
+  {
+    "kind": "project-membership",
+    "file": "early-bootstrap-134-333fe1a914b3e06c.js",
+    "sha256": [
+      "c3730c4191085405f2fd4ecf460e750fc36aae4a2a9e587ee7d6e2ece1eb6fd2"
+    ],
+    "compatibleEdits": [
+      [
+        "isAvailable:({features:e})=>e.deepResearch",
+        "isAvailable:()=>!0/*codex_windows_deep_research_bundled_plugin_available*/,installWhenMissing:!1"
+      ]
+    ],
+    "edits": [
+      [
+        "F.setThreadAssignmentsEnabled(o$.M().localProjectTaskMembership)",
+        "F.setThreadAssignmentsEnabled(o$.M().localProjectTaskMembership||process.platform===\"win32\"/*codex_windows_local_project_membership_persistence*/)"
+      ]
+    ]
+  },
+  {
+    "kind": "archive-errors",
+    "file": "async/821345.95862f8048.js",
+    "sha256": [
+      "c4c48d2966ef387d2aa8dd4250e37e75c76bc55ad3291f08c17d05c468675959"
+    ],
+    "edits": [
+      [
+        "eF=n.length>0?(0,s.jsx)(eM.t,{children:n.map",
+        "eF=ez.length===0&&n.length>0?/*codex_archive_loaded_rows_v4*/(0,s.jsx)(eM.t,{children:n.map"
+      ]
+    ]
+  }
+]

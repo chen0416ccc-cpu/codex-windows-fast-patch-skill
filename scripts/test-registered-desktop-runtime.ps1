@@ -98,4 +98,30 @@ foreach ($index in 0,1,2) {
 }
 $null = $script:appManifest.SelectSingleNode("//*[local-name()='Extension']").SetAttribute('Executable','app\wrong.exe')
 Reject { Test-PackageChromeHostAlias $alias $inventory } '*does not declare the expected Chrome host*'
+$probe = Join-Path $root 'probe.cjs'
+[IO.File]::WriteAllText($probe, @'
+const fs = require('fs');
+const cli = process.argv.at(-1);
+if (fs.readFileSync(cli, 'utf8') !== 'current CLI') process.exit(1);
+console.log(cli);
+'@)
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+foreach ($view in @('', 'webview.asar')) {
+  $used = Invoke-DesktopModelProbe -NodePath $node -Probe $probe -CliPath $paths.Cli -WebviewPath $view
+  Assert ($LASTEXITCODE -eq 0 -and $used -and $used -ne $paths.Cli -and -not (Test-Path -LiteralPath $used)) 'WindowsApps probe must run against an exact temporary copy and remove it'
+}
+$direct = Invoke-DesktopModelProbe -NodePath $node -Probe $probe -CliPath $userCli
+Assert ($LASTEXITCODE -eq 0 -and $direct -eq $userCli -and (Test-Path -LiteralPath $direct)) 'Extracted CLI must be used in place'
+Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $node) 'Prefer working PATH Node over WindowsApps'
+$extractedNode = Join-Path $userCua 'node.exe'
+Assert ((Resolve-DesktopProbeNode $extractedNode) -eq $extractedNode) 'Preserve extracted runtime preference'
+$savedPath = $env:PATH
+try {
+  $env:PATH = $env:SystemRoot + '\System32'
+  Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $paths.Node) 'Package Node must work without PATH Node'
+  Reject { Resolve-DesktopProbeNode (Join-Path $root 'missing.exe') } '*No runnable node.exe*'
+  $env:PATH = Split-Path -Parent $userCli
+  Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination (Join-Path $env:PATH 'node.exe')
+  Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $paths.Node) 'A broken external Node must not hide package Node'
+} finally { $env:PATH = $savedPath }
 Write-Output "Registered Desktop runtime tests passed: $script:checks checks"

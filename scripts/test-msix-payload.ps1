@@ -42,6 +42,63 @@ function Assert-Fails([scriptblock]$Action, [string]$Pattern) {
   throw "expected failure: $Pattern"
 }
 try {
+  $src = Join-Path $root 'source'
+  $dst = Join-Path $root 'copy'
+  foreach ($dir in @($src, $dst)) {
+    $resource = New-Item -ItemType Directory -Path (Join-Path $dir 'app\resources') -Force
+    [IO.File]::WriteAllText((Join-Path $resource.FullName 'app.asar'), 'app')
+  }
+  Assert-DesktopArchiveCopy $src $dst
+  $webview = Join-Path $dst 'app\resources\webview.asar'
+  [IO.File]::WriteAllText($webview, 'view')
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*Unexpected*webview.asar*'
+  [IO.File]::WriteAllText((Join-Path $src 'app\resources\webview.asar'), 'view')
+  Assert-DesktopArchiveCopy $src $dst
+  [IO.File]::WriteAllText($webview, 'viEw')
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original webview.asar bytes*'
+  Remove-Item -LiteralPath $webview
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original webview.asar bytes*'
+  [IO.File]::WriteAllText((Join-Path $dst 'app\resources\app.asar'), 'aPp')
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original app.asar bytes*'
+
+  # Exercise the real reuse branch without signing or deploying anything.
+  $tokens = $null; $errors = $null
+  $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'patch_codex_fast_mode_windows_msix.ps1'), [ref]$tokens, [ref]$errors)
+  if ($errors.Count) { throw 'patcher parse failed' }
+  $copyFn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Copy-PackageLayout' }, $true)
+  . ([scriptblock]::Create($copyFn.Extent.Text))
+  function Write-Log([string]$Message) {}
+  $ForceRebuild = $false
+  $record = Join-Path $root 'desktop-archives.sha256'
+  $app = Join-Path $dst 'app\resources\app.asar'
+  [IO.File]::WriteAllText($app, 'app')
+  [IO.File]::WriteAllText($webview, 'view')
+  $original = Copy-PackageLayout $src $dst $record
+  if ($original -cne (Get-DesktopArchiveHashes $src) -or (Test-Path -LiteralPath $record)) { throw 'Original reuse failed' }
+  [IO.File]::WriteAllText($app, 'proxy')
+  Assert-Fails { Copy-PackageLayout $src $dst $record } '*ForceRebuild*'
+  Save-DesktopArchiveRecord $record $original $dst
+  if ((Copy-PackageLayout $src $dst $record) -cne $original) { throw 'Proxy-only reuse failed' }
+  [IO.File]::WriteAllText($webview, 'modified')
+  Assert-Fails { Copy-PackageLayout $src $dst $record } '*ForceRebuild*'
+  Save-DesktopArchiveRecord $record $original $dst
+  if ((Copy-PackageLayout $src $dst $record) -cne $original) { throw 'Updated split reuse failed' }
+  Assert-Fails { Assert-DesktopArchiveCopy $src $dst } '*original app.asar bytes*'
+  [IO.File]::WriteAllText($app, 'changed')
+  Assert-Fails { Copy-PackageLayout $src $dst $record } '*ForceRebuild*'
+  [IO.File]::WriteAllText($app, 'proxy')
+  [IO.File]::WriteAllText((Join-Path $src 'app\resources\app.asar'), 'new source')
+  Assert-Fails { Copy-PackageLayout $src $dst $record } '*ForceRebuild*'
+  [IO.File]::WriteAllText((Join-Path $src 'app\resources\app.asar'), 'app')
+  [IO.File]::WriteAllText($record, 'truncated')
+  Assert-Fails { Copy-PackageLayout $src $dst $record } '*ForceRebuild*'
+  [IO.File]::Delete($webview)
+  Assert-Fails { Save-DesktopArchiveRecord $record $original $dst } '*layout changed*'
+  [IO.File]::Delete((Join-Path $src 'app\resources\webview.asar'))
+  $legacy = Get-DesktopArchiveHashes $src
+  Save-DesktopArchiveRecord $record $legacy $dst
+  if ((Copy-PackageLayout $src $dst $record) -cne $legacy) { throw 'Single archive reuse failed' }
+
   $valid = New-Fixture 'valid'
   $v = Test-MsixPayload $valid
   if ($v.Files -ne 1 -or $v.Blocks -ne 2) { throw 'valid fixture counts differ' }
@@ -53,13 +110,9 @@ try {
   Assert-Fails { Test-MsixPayload (New-Fixture 'extra' -Extra) } '*unmapped MSIX payload*'
 
   # Exercise the actual installation function with deployment/process stubs.
-  $tokens = $null; $errors = $null
-  $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'patch_codex_fast_mode_windows_msix.ps1'), [ref]$tokens, [ref]$errors)
-  if ($errors.Count) { throw 'patcher parse failed' }
   $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Install-PatchedPackage' }, $true)
   . ([scriptblock]::Create($fn.Extent.Text))
   $Launch = $false; $NoLaunch = $true
-  function Write-Log([string]$Message) {}
   function Stop-CodexDesktopProcesses { throw 'unexpected process stop' }
   function Remove-AppxPackage { throw 'unexpected package removal' }
   function Add-AppxPackage { throw 'deployment must use shared guarded installer' }
@@ -79,7 +132,7 @@ try {
   $script:deploymentFails = $false
   Install-PatchedPackage $valid 'test'
   if ($script:deployments -ne 2) { throw 'valid package did not reach guarded deployment' }
-  Write-Output 'MSIX_PAYLOAD_TESTS_PASSED cases=8'
+  Write-Output 'MSIX_PAYLOAD_TESTS_PASSED cases=25'
 } finally {
   if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

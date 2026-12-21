@@ -198,7 +198,7 @@ $fastWirePassed = Select-String -LiteralPath $state.transcriptPath -SimpleMatch 
   'fast verification: request wire service_tier=priority' -Quiet
 if (-not $fastWirePassed) { throw 'The repair transcript lacks a passing Fast request wire capture.' }
 
-$modelList = if ([string]$package.Version -match '^26\.(1212\.4238|1215\.4371)\.\d+$') {
+$modelList = if ([string]$package.Version -match '^26\.(1212\.4238|1215\.(?:4371|5372))\.\d+$') {
   Test-DesktopFastReplay -Package $package
 } else {
   Test-ModelListFastTiers -CliPath (Get-RegisteredCodexModelCli $package)
@@ -248,4 +248,8 @@ try {
 $finalState = Read-RepairDeploymentState $StatePath
 $finalAssessment = Get-RepairDeploymentAssessment -State $finalState -CurrentPackage $package -InstallerProcess $null -CurrentUserSid $sid
 if ($finalAssessment.Status -ne 'verified-complete') { throw "Final deployment state did not complete: $($finalAssessment.Status)" }
-Write-Output "VERIFIED_COMPLETE package=$($package.PackageFullName) model=$($modelList.model) tiers=$($modelList.serviceTiers -join ',') evidence=$evidencePath"
+$configuredSummary = ''
+if ($modelList.PSObject.Properties['configuredModel']) {
+  $configuredSummary = " configuredModel=$($modelList.configuredModel) configuredServiceTiers=$(@($modelList.configuredServiceTiers) -join ',') configuredSupportsPriority=$($modelList.configuredSupportsPriority) configuredExplicitFast=$($modelList.desktopFast.configuredExplicitFast)"
+}
+Write-Output "VERIFIED_COMPLETE package=$($package.PackageFullName) model=$($modelList.model) tiers=$($modelList.serviceTiers -join ',')$configuredSummary evidence=$evidencePath"

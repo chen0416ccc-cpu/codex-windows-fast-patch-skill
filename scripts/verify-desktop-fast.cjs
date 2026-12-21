@@ -21,6 +21,8 @@ const builds = {
     requests: 7, speed: 'Wm8S', requirements: 'kwco', memo: 'tB0X', errors: true
   }
 };
+// Both builds ship the same pinned rules, network modules and Fast contracts.
+builds['26.1215.5372.0'] = builds['26.1215.4371.0'];
 const published = Symbol('published host state');
 const preference = Symbol('thread speed');
 
@@ -139,21 +141,41 @@ function makeHost(bundle, state, options = {}) {
   return {view, query, session, pref, scope, controls, paths};
 }
 
+function serviceTierIds(model) {
+  return (model.serviceTiers ?? []).map(tier => tier.id);
+}
+
 async function verify(bundle, state) {
   const {models, config} = state;
-  const selected = config.model == null ? models.find(m => m.isDefault) :
+  const configured = config.model == null ? models.find(m => m.isDefault) :
     models.find(m => m.model === config.model || m.id === config.model);
-  assert(selected, 'Configured model is not in the provider catalog');
-  assert(!selected.hidden, 'Configured model is hidden');
-  const model = selected.model ?? selected.id;
-  const serviceTiers = (selected.serviceTiers ?? []).map(t => t.id);
-  assert(model && serviceTiers.includes('priority'), 'Selected model does not advertise priority');
+  assert(configured, 'Configured model is not in the provider catalog');
+  assert(!configured.hidden, 'Configured model is hidden');
+  const configuredModel = configured.model ?? configured.id;
+  assert(configuredModel, 'Configured model has no identifier');
+  const configuredServiceTiers = serviceTierIds(configured);
+  const configuredSupportsPriority = configuredServiceTiers.includes('priority');
+
+  // Keep the user's configured model intact. If it cannot advertise Fast, use a
+  // visible priority-capable catalog model only to exercise the Desktop Fast
+  // UI and request replay paths; the configured model's explicit Fast attempt
+  // must still be rejected by the real bundle logic.
+  let replay = configured;
+  if (!configuredSupportsPriority) {
+    const candidates = models.filter(model => !model.hidden && serviceTierIds(model).includes('priority'));
+    replay = candidates.find(model => model.isDefault) ?? candidates[0];
+    assert(replay, 'No visible catalog model advertises priority; cannot verify Desktop Fast replay');
+  }
+  const model = replay.model ?? replay.id;
+  const serviceTiers = serviceTierIds(replay);
+  assert(model && serviceTiers.includes('priority'), 'Fast replay model does not advertise priority');
+
   const {controls, paths, scope, pref} = makeHost(bundle, state);
   for (const enabled of controls) assert(enabled(), 'Desktop Fast menu unavailable');
   let fromConfig;
   for (const {picker} of paths) {
     pref.type = 'fromConfig';
-    const effective = await picker.e(scope, 'local', model);
+    const effective = await picker.e(scope, 'local', configuredModel);
     if (config.service_tier === 'default') assert.equal(effective, null, 'Standard setting changed');
     if (config.service_tier === 'priority') assert.equal(effective, 'priority', 'Dropped configured Fast');
     if (fromConfig !== undefined) assert.equal(effective, fromConfig);
@@ -167,15 +189,27 @@ async function verify(bundle, state) {
     assert.equal(await pick('fast'), 'priority');
     assert.equal(await pick('standard'), null);
     if (!serviceTiers.includes('ultrafast')) await assert.rejects(() => pick('ultrafast'), /not available|does not advertise/);
-    const standard = models.find(m => !m.serviceTiers?.length);
+    if (configuredSupportsPriority) {
+      assert.equal(await pick('fast', configuredModel), 'priority');
+    } else {
+      await assert.rejects(() => pick('fast', configuredModel), /does not advertise/);
+    }
+    const standard = models.find(m => !serviceTierIds(m).includes('priority'));
     if (standard) await assert.rejects(() => pick('fast', standard.model ?? standard.id), /does not advertise/);
   }
   const visibleModels = models.filter(m => !m.hidden).map(m => ({
-    id: m.id ?? m.model, serviceTiers: (m.serviceTiers ?? []).map(t => t.id)
+    id: m.id ?? m.model, serviceTiers: serviceTierIds(m)
   }));
-  return {model, serviceTiers, visibleModels,
+  return {
+    model, serviceTiers, replayModel: model,
+    configuredModel, configuredServiceTiers, configuredSupportsPriority,
+    visibleModels,
     ultrafastModels: visibleModels.filter(m => m.serviceTiers.includes('ultrafast')).map(m => m.id),
-    desktopFast: {ui: controls.length, requests: paths.length, fromConfig, explicitFast: 'priority', standard: null}};
+    desktopFast: {
+      ui: controls.length, requests: paths.length, fromConfig, explicitFast: 'priority',
+      configuredExplicitFast: configuredSupportsPriority ? 'priority' : 'rejected', standard: null
+    }
+  };
 }
 
 module.exports = function forVersion(version, run) {

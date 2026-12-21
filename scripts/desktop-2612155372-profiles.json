@@ -1,0 +1,53 @@
+{
+  "version": "26.1215.5372.0",
+  "files": {
+    ".vite/build/early-bootstrap-134-f75aaaef5b525f28.js": {
+      "file": ".vite/build/early-bootstrap-134-333fe1a914b3e06c.js",
+      "sha256": "c3730c4191085405f2fd4ecf460e750fc36aae4a2a9e587ee7d6e2ece1eb6fd2"
+    },
+    ".vite/build/early-bootstrap.js": {
+      "file": ".vite/build/early-bootstrap.js",
+      "sha256": "f143ccb99cf85e13af6369e9ae71217c4211de94d3668b1511f98bb6680f7597",
+      "proxyOnly": {
+        "sha256": "dc65c90b6604cbac6ef030e31c8ef9051fd504d0defdfd58d4db6df97e73d667",
+        "after": "let e=`CODEX_WINDOWS_REGISTERED_CORE`;k=[...new Set([...n,e,...[\"HTTP_PROXY\",\"HTTPS_PROXY\",\"ALL_PROXY\",\"NO_PROXY\",\"http_proxy\",\"https_proxy\",\"all_proxy\",\"no_proxy\"].filter(e=>process.env[e])])];/*CODEX_NODE_REPL_PROXY_ENV_V1*/"
+      }
+    },
+    "webview/assets/async/749749.fcffb33be0.js": {
+      "file": "webview/assets/async/749749.f56c6e8c76.js",
+      "sha256": "a3583032efcc5675bf4b43e849d7394fe06b87b5b47bb1a360b9cbed2f571540"
+    },
+    "webview/assets/async/245081.214c9f7121.js": {
+      "file": "webview/assets/async/245081.21c3b50baa.js",
+      "sha256": "e98439fdd8fa26cf1209a4d2c9262c56a030d4bef9a097528c09c722bf0b1b3f"
+    },
+    "webview/assets/async/979207.51aa01849c.js": {
+      "file": "webview/assets/async/542412.b1f606efa5.js",
+      "sha256": "b53b7b597487d9faa66982b642077439e92b7deb25dea0fe364a32d6991c285a"
+    },
+    "webview/assets/async/337632.2a5728e556.js": {
+      "file": "webview/assets/async/337632.e901b516df.js",
+      "sha256": "dd629f6ec8591b9a0015fdb29d9ea1a22d5a9f80c77e59381d7734d0a80ad368"
+    },
+    "webview/assets/async/632354.9d514a6da2.js": {
+      "file": "webview/assets/async/632354.1cd288f800.js",
+      "sha256": "afb58ffea20ad4ba20381ba6b2308ef569c9f1a90a94959d0fe63a747a46fabf"
+    },
+    "webview/assets/async/638729.cb05495158.js": {
+      "file": "webview/assets/async/638729.b857120457.js",
+      "sha256": "8b51fd8afad7f79dccdde6d1c704414cc444525180abcb95577cb4c07a963402"
+    },
+    "webview/assets/async/674917.edc57a379a.js": {
+      "file": "webview/assets/async/674917.c85281676c.js",
+      "sha256": "746f94698d5cf631649fe74aeac0ff91bf9d633b58d81196b72c7bf52aa4acba"
+    },
+    "webview/assets/async/956539.69331b5ca0.js": {
+      "file": "webview/assets/async/956539.5fab6ad09a.js",
+      "sha256": "ac8772eb2c87c0b54fac5ff479559edf2261df70f5d7235256cec67675c0ad54"
+    },
+    "webview/assets/async/126466.63080c3d34.js": {
+      "file": "webview/assets/async/126466.db366e8d01.js",
+      "sha256": "277df07a4a3b499b86fbd2ffa83f288e8e6925797057b44fe64d757840820f46"
+    }
+  }
+}

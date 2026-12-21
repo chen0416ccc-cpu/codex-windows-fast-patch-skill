@@ -68,26 +68,89 @@ function Get-RegisteredCodexModelCli {
   return $path
 }
 
+function Resolve-DesktopProbeNode {
+  param([string]$PackageNode)
+
+  # Prefer the extracted runtime. On WindowsApps, try an external Node first
+  # but keep the package runtime available on machines without a working PATH entry.
+  $external = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty Source
+  $candidates = if ($PackageNode -match '(?i)[\\/]WindowsApps[\\/]') {
+    @([string]$external, $PackageNode)
+  } else {
+    @($PackageNode, [string]$external)
+  }
+  foreach ($exe in ($candidates | Select-Object -Unique)) {
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+    try {
+      # Check the JS features used by the probes before starting a single app-server.
+      $ready = & $exe -e "require('node:assert/strict'); process.stdout.write([1].at(-1)?.toString() ?? '')" 2>$null
+      if ($LASTEXITCODE -eq 0 -and $ready -ceq '1') { return $exe }
+    } catch { continue }
+  }
+  throw 'No runnable node.exe for the Desktop model probe. Check the package runtime or Node.js on PATH.'
+}
+
+# Windows can disallow child-process execution directly from WindowsApps.
+# Run only the exact package bytes, never a different CLI found on PATH.
+function Invoke-DesktopModelProbe {
+  param([string]$NodePath, [string]$Probe, [string]$CliPath, [string]$WebviewPath)
+  $copy = $null
+  try {
+    if ($CliPath -match '(?i)[\\/]WindowsApps[\\/]') {
+      $copy = Join-Path ([IO.Path]::GetTempPath()) ('codex-model-probe-' + [guid]::NewGuid().ToString('N') + '.exe')
+      [IO.File]::Copy($CliPath, $copy, $false)
+      if ((Get-FileHash -LiteralPath $CliPath -Algorithm SHA256 -ErrorAction Stop).Hash -cne
+          (Get-FileHash -LiteralPath $copy -Algorithm SHA256 -ErrorAction Stop).Hash) {
+        throw 'Temporary Desktop model probe CLI hash mismatch.'
+      }
+      $CliPath = $copy
+    }
+    if ($WebviewPath) {
+      & $NodePath $Probe $WebviewPath --cli $CliPath
+    } else {
+      & $NodePath $Probe $CliPath
+    }
+  } finally {
+    if ($copy -and [IO.File]::Exists($copy)) { [IO.File]::Delete($copy) }
+  }
+}
+
 function Test-DesktopFastReplay {
   param([Parameter(Mandatory=$true)]$Package, [string]$WebviewPath)
   $build = ([version]$Package.Version).ToString(3)
   switch ($build) {
     '26.1212.4238' { $scriptName = 'verify-desktop-fast-4238.cjs'; $expected = 4 }
     '26.1215.4371' { $scriptName = 'verify-desktop-fast-4371.cjs'; $expected = 7 }
+    '26.1215.5372' { $scriptName = 'verify-desktop-fast-5372.cjs'; $expected = 7 }
     default { throw 'Unsupported Desktop Fast replay version.' }
   }
   $cli = Get-RegisteredCodexModelCli $Package
   if (-not $WebviewPath) { $WebviewPath = Join-Path (Split-Path -Parent $cli) 'webview.asar' }
   $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) $scriptName
-  $node = Get-Command node.exe -ErrorAction Stop | Select-Object -First 1
-  $output = & $node.Source $scriptPath $WebviewPath --cli $cli
+  $node = Resolve-DesktopProbeNode -PackageNode (Get-RegisteredDesktopRuntimePaths $Package).Node
+  $output = Invoke-DesktopModelProbe -NodePath $node -Probe $scriptPath -CliPath $cli -WebviewPath $WebviewPath
   if ($LASTEXITCODE -ne 0) { throw 'Desktop Fast replay failed; model/list and CLI wire evidence alone are insufficient.' }
   $result = ($output -join '') | ConvertFrom-Json -ErrorAction Stop
+  $hasConfiguredPriority = $null -ne $result.PSObject.Properties['configuredSupportsPriority']
+  $configuredPriorityIsBool = $hasConfiguredPriority -and ($result.configuredSupportsPriority -is [bool])
   if ($result.replay -ne 'local-read-only' -or -not $result.model -or @($result.serviceTiers) -notcontains 'priority' -or
+      -not $result.PSObject.Properties['replayModel'] -or [string]$result.replayModel -cne [string]$result.model -or
+      -not $result.configuredModel -or -not $result.PSObject.Properties['configuredServiceTiers'] -or
+      -not $configuredPriorityIsBool -or $null -eq $result.desktopFast -or
       $result.desktopFast.ui -ne 6 -or $result.desktopFast.requests -ne $expected -or
-      $result.desktopFast.explicitFast -ne 'priority' -or $null -ne $result.desktopFast.standard -or
+      $result.desktopFast.explicitFast -ne 'priority' -or
+      -not $result.desktopFast.PSObject.Properties['configuredExplicitFast'] -or
+      $null -ne $result.desktopFast.standard -or
       -not $result.desktopFast.PSObject.Properties['standard']) {
     throw 'Incomplete Desktop Fast replay evidence.'
+  }
+  $configuredTierSupportsPriority = [bool](@($result.configuredServiceTiers) -contains 'priority')
+  $expectedConfiguredExplicitFast = if ($result.configuredSupportsPriority) { 'priority' } else { 'rejected' }
+  if ($configuredTierSupportsPriority -ne [bool]$result.configuredSupportsPriority -or
+      ($result.configuredModel -ceq $result.replayModel) -ne $configuredTierSupportsPriority -or
+      [string]$result.desktopFast.configuredExplicitFast -cne $expectedConfiguredExplicitFast) {
+    throw 'Inconsistent Desktop Fast replay model evidence.'
   }
   return $result
 }

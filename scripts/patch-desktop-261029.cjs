@@ -30,7 +30,9 @@ function replaceOnce(source, before, after) {
 // Later 26.1029 builds rename hashed bundles while keeping every anchor; each
 // variant pins the renamed file and its complete original hash.
 function layouts() {
-  return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850, desktop2612154371].flatMap(layout => [
+  return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850, { ...desktop2612154371,
+    variants: [require('./desktop-2612155372-profiles.json')],
+  }].flatMap(layout => [
     { version: layout.version, files: layout.files, native: layout.native },
     ...(layout.variants ?? []).map(variant => {
       const swap = profile => variant.files[profile.file] ? { ...profile, ...variant.files[profile.file] } : profile;

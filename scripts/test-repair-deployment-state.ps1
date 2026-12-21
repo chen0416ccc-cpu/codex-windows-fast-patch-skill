@@ -62,6 +62,51 @@ Write-RepairDeploymentState -Path $statePath -State $postDeploy
 $roundTripAccepted = Read-RepairDeploymentState $statePath
 Assert ($roundTripAccepted.acceptancePassed -and $roundTripAccepted.verifiedPackageFullName -ceq $target.PackageFullName) 'JSON-loaded acceptance checkpoint writes atomically'
 Assert (@($modelListEvidence.serviceTiers) -contains 'ultrafast') 'advertised Ultrafast remains model-specific evidence'
+$nonPriorityReplayEvidence = [pscustomobject]@{
+  model = 'gpt-6.2-sol'; serviceTiers = @('priority'); replayModel = 'gpt-6.2-sol'
+  configuredModel = 'deepseek-v4-1-flash-1017'; configuredServiceTiers = @()
+  configuredSupportsPriority = $false
+  desktopFast = [pscustomobject]@{ configuredExplicitFast = 'rejected' }
+}
+$postDeploy = New-FixtureState
+$postDeploy.stage = 'deploying'
+Set-RepairAcceptanceCheckpoint -State $postDeploy -CurrentPackageFullName $target.PackageFullName `
+  -InstallerExited $true -DesktopLaunchPassed $true -FastWirePassed $true `
+  -ModelList $nonPriorityReplayEvidence -StrictVerificationPassed $true
+Assert ($postDeploy.acceptancePassed -and $postDeploy.stage -eq 'cleanup-pending') 'a non-priority configured model can be accepted with a priority-capable replay model'
+foreach ($mismatch in @('different-replay', 'same-model', 'missing-replay')) {
+  $invalid = $nonPriorityReplayEvidence.PSObject.Copy()
+  switch ($mismatch) {
+    'different-replay' { $invalid.replayModel = 'unverified' }
+    'same-model' { $invalid.configuredModel = $invalid.replayModel }
+    'missing-replay' { $invalid.PSObject.Properties.Remove('replayModel') }
+  }
+  Assert-Throws {
+    $bad = New-FixtureState; $bad.stage = 'deploying'
+    Set-RepairAcceptanceCheckpoint -State $bad -CurrentPackageFullName $target.PackageFullName `
+      -InstallerExited $true -DesktopLaunchPassed $true -FastWirePassed $true `
+      -ModelList $invalid -StrictVerificationPassed $true
+  } "inconsistent Fast replay identity: $mismatch"
+}
+Assert-Throws {
+  $bad = New-FixtureState; $bad.stage = 'deploying'
+  Set-RepairAcceptanceCheckpoint -State $bad -CurrentPackageFullName $target.PackageFullName `
+    -InstallerExited $true -DesktopLaunchPassed $true -FastWirePassed $true `
+    -ModelList ([pscustomobject]@{
+      model = 'gpt-6.2-sol'; serviceTiers = @('priority'); replayModel = 'gpt-6.2-sol'
+      configuredModel = 'deepseek-v4-1-flash-1017'; configuredServiceTiers = @()
+      configuredSupportsPriority = $false
+      desktopFast = [pscustomobject]@{ configuredExplicitFast = 'priority' }
+    }) -StrictVerificationPassed $true
+} 'a non-priority configured model cannot claim explicit Fast support'
+Assert-Throws {
+  $bad = New-FixtureState; $bad.stage = 'deploying'
+  Set-RepairAcceptanceCheckpoint -State $bad -CurrentPackageFullName $target.PackageFullName `
+    -InstallerExited $true -DesktopLaunchPassed $true -FastWirePassed $true `
+    -ModelList ([pscustomobject]@{
+      model = 'gpt-6.2-sol'; serviceTiers = @('priority'); configuredModel = 'deepseek-v4-1-flash-1017'
+    }) -StrictVerificationPassed $true
+} 'partial configured-model replay evidence cannot be accepted'
 Assert-Throws {
   $bad = New-FixtureState; $bad.stage = 'deploying'
   Set-RepairAcceptanceCheckpoint -State $bad -CurrentPackageFullName $source.PackageFullName `

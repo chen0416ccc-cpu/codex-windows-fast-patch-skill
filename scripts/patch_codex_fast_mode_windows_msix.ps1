@@ -606,7 +606,8 @@ function Copy-DirectoryDataOnly {
 function Copy-PackageLayout {
   param(
     [string]$SourcePackageRoot,
-    [string]$WorkPackageRoot
+    [string]$WorkPackageRoot,
+    [string]$ArchiveRecord
   )
   if ((Test-Path -LiteralPath $WorkPackageRoot) -and $ForceRebuild) {
     Remove-DirectoryRobust -Path $WorkPackageRoot -RequiredRoot (Split-Path -Parent $WorkPackageRoot)
@@ -616,7 +617,7 @@ function Copy-PackageLayout {
     Write-Log "copying package layout to: $WorkPackageRoot"
     $asarPath = Join-Path $WorkPackageRoot 'app\resources\app.asar'
     $robocopyFailed = $false
-    & robocopy.exe $SourcePackageRoot $WorkPackageRoot /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+    & robocopy.exe $SourcePackageRoot $WorkPackageRoot /MIR /J /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -gt 7) {
       Write-Log "warning: robocopy failed with exit code $LASTEXITCODE; retrying package copy with data-only stream copy"
       $robocopyFailed = $true
@@ -631,7 +632,9 @@ function Copy-PackageLayout {
     if (-not (Test-Path -LiteralPath $asarPath -PathType Leaf)) {
       Fail "package copy did not produce app.asar: $asarPath"
     }
+    Assert-DesktopArchiveCopy $SourcePackageRoot $WorkPackageRoot -PassThru
   } else {
+    Assert-DesktopArchiveCopy $SourcePackageRoot $WorkPackageRoot -ReuseRecord $ArchiveRecord -PassThru
     Write-Log "using existing work package layout: $WorkPackageRoot"
   }
 }
@@ -2772,6 +2775,30 @@ function Get-SplitProxyProfile {
       PatchedHost = '7C7F3E949180BDD80CBA7927F2AD3360E10E29B13F6102C8781299BC7DC09377'
       Webview = 'DC3EDFB8DE9DA4F54F991F4B43F0A0FBB8E1B7EAE78510E5C68DE36F1269D4CE'
     }
+    @{
+      Version = '26.1215.4371.0'
+      Original = '51CAB95D3B1654037425FF5E08DAF706F14D0DFE9504F4F29581020720AE9615'
+      Patched = '8C66353EFE2E3B246DDA6B336CF3DC8956742BB7B740A20D32D9CFEDFB2C0AE8'
+      OriginalHost = '7FF580A6A7812E2A09433A2C51317AB44CE30E94BA3E169C9927CEDA6F43F6B2'
+      PatchedHost = 'E4EEF8A1DC8465878E578090EE488F8014DDDDE02F8A6790B175788BBB63FA44'
+      Webview = 'E0F9CEF95E44DF62EE91C41CFE5B78B6FBD17BA1945DA8918BCB6EA2B2276DB9'
+    }
+    @{
+      Version = '26.1215.5372.0'
+      Original = '83F774A7BC1EB313BE2F8DEC21DE074DB609AB1BC94E135EEE051F835CC5F9C8'
+      Patched = '940FB34CB715DC4E035AB21F1BDABD842E5F7001BE617A733BE7BA8D6F7A6465'
+      OriginalHost = '0D0CB3591AC6660F577044DF828E2238520F6EF6C2C7DC1632D94835A72360CC'
+      PatchedHost = '05E707F82AF603CF1FE965954B27367F5965665EF5AF368FCF453EFA2BFE9733'
+      Webview = '6E35AEFC789FD237D673A0595678EF013EF811476694528D4576F9E2FD89DB09'
+    }
+    @{
+      Version = '26.1215.8310.0'
+      Original = 'DC2B2342ABA399A470FA426C85CF12861462B25530C8968215B4D0C11EDB475E'
+      Patched = 'E60854B1CA48897C2E6503A813EEA4E168BC62D491E7AE10FDAA445031459FCA'
+      OriginalHost = 'E71E4988A625308CE6DCCEA7C1B0CBF5124FDEC08AD6D79E2A63638C180BADBE'
+      PatchedHost = 'AD2A808DC5F477709DB7C2C6F54E652C9E180A536A9CF22B9A892EFCF06AED7F'
+      Webview = '9F6CD9C0F31C900CBEE85DE924855C3113D7A8C804BF78C121C73514B9013F98'
+    }
   )
   $webview = Join-Path $AppRoot 'resources\webview.asar'
   $appHash = (Get-FileHash -LiteralPath (Join-Path $AppRoot 'resources\app.asar') -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -2841,7 +2868,7 @@ function Invoke-PatchAppAsar {
   } elseif (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
     $splitExtract = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('extract', $webviewAsarPath, $extractDir)
     Write-Log "Split webview ASAR extraction: $splitExtract"
-    $splitModelAsset = @('400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js') |
+    $splitModelAsset = @('400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js', '749749.f56c6e8c76.js') |
       Where-Object { Test-Path -LiteralPath (Join-Path $extractDir ('webview\assets\async\' + $_)) -PathType Leaf }
     if (@($splitModelAsset).Count -ne 1) {
       Fail 'Unsupported split webview ASAR layout'
@@ -2956,7 +2983,7 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js') |
+  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js', '749749.f56c6e8c76.js') |
     ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if (($OnlyModelExperience -or $OnlyBundledMarketplaceCopy) -and $modernModelAsset) {
@@ -2968,8 +2995,8 @@ function Invoke-PatchAppAsar {
       @($extractDir, (Join-Path $WorkDir 'desktop-originals'), $modelsPath, $modernScopeFlag)
     Write-Log "$modernScopeName pinned desktop patch result: $modernResult"
     $modernReport = $modernResult | ConvertFrom-Json
-    if ($OnlyModelExperience -and $modernReport.version -in @('26.1212.4238.0','26.1215.4371.0')) {
-      $replayScript = if ($modernReport.version -eq '26.1215.4371.0') { 'verify-desktop-fast-4371.cjs' } else { 'verify-desktop-fast-4238.cjs' }
+    if ($OnlyModelExperience -and $modernReport.version -in @('26.1212.4238.0','26.1215.4371.0','26.1215.5372.0')) {
+      $replayScript = "verify-desktop-fast-$(([version]$modernReport.version).Build).cjs"
       $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot $replayScript) @($extractDir)
       Write-Log "Desktop Fast fixture replay: $replay"
     }
@@ -3214,7 +3241,7 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js') |
+  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js', '749749.f56c6e8c76.js') |
     ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
   if ($modernAsset) {
@@ -3224,8 +3251,8 @@ function Invoke-PatchAppAsar {
     $modernResult = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-desktop-261029.cjs') @($extractDir, (Join-Path $WorkDir 'desktop-originals'), $modelsPath)
     Write-Log "Pinned desktop patch result: $modernResult"
     $modernReport = $modernResult | ConvertFrom-Json
-    if ($modernReport.version -in @('26.1212.4238.0','26.1215.4371.0')) {
-      $replayScript = if ($modernReport.version -eq '26.1215.4371.0') { 'verify-desktop-fast-4371.cjs' } else { 'verify-desktop-fast-4238.cjs' }
+    if ($modernReport.version -in @('26.1212.4238.0','26.1215.4371.0','26.1215.5372.0')) {
+      $replayScript = "verify-desktop-fast-$(([version]$modernReport.version).Build).cjs"
       $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot $replayScript) @($extractDir)
       Write-Log "Desktop Fast fixture replay: $replay"
     }
@@ -4042,7 +4069,8 @@ try {
     $makeappx = Require-WindowsSdkTool 'makeappx.exe'
     $signtool = Require-WindowsSdkTool 'signtool.exe'
   }
-  Copy-PackageLayout $sourcePackageRoot $workPackageRoot
+  $archiveRecord = Join-Path $artifactsDir 'desktop-archives.sha256'
+  $sourceArchiveHashes = Copy-PackageLayout $sourcePackageRoot $workPackageRoot $archiveRecord
   Remove-OldPackageArtifacts $workPackageRoot
 
   $chromeRegistryParsing = if ($OnlyProviderRouting) { 'skipped-targeted-provider-routing' } elseif ($OnlyProjectArchiveState) { 'skipped-targeted-project-archive-state' } elseif ($OnlyThreadAutomations) { 'skipped-targeted-thread-automations' } else { Patch-ChromePluginWindowsRegistryParsing $workApp }
@@ -4080,6 +4108,7 @@ try {
     Write-Log "transactional update package version: $updateVersion"
     Invoke-MakeAppxPack $makeappx $workPackageRoot $msixPath
     Invoke-SignPackage $signtool $msixPath $cert
+    Save-DesktopArchiveRecord -Path $archiveRecord -Original $sourceArchiveHashes -DestinationRoot $workPackageRoot
     Write-Log "patched MSIX: $msixPath"
 
     if ($Install) {

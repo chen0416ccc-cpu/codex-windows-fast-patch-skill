@@ -88,6 +88,25 @@ function Require([bool]$Condition,[string]$Message) { if(-not $Condition){throw 
 $previousLocalAppData = $env:LOCALAPPDATA
 try {
   $env:LOCALAPPDATA = $root
+  # Reproduce an installation whose only usable Node is in WindowsApps.
+  $savedPath = $env:PATH
+  $runtimeDir = Join-Path $root 'WindowsApps\fixture\app\resources\cua_node\bin'
+  $null = New-Item -ItemType Directory -Path $runtimeDir -Force
+  Copy-Item -LiteralPath (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source -Destination $runtimeDir
+  try {
+    $env:PATH = $env:SystemRoot + '\System32'
+    & {
+      . (Join-Path $root 'lib\post-update-readiness.ps1')
+      function Get-RegisteredDesktopRuntimePaths {
+        param($Package)
+        [pscustomobject]@{
+          Node = Join-Path $runtimeDir 'node.exe'
+          Cli = Join-Path $Package.InstallLocation 'app\resources\codex.exe'
+        }
+      }
+      Require ((Get-RepairModelInventory).defaultModel -eq 'fixture-new') 'Inventory requires external Node'
+    }
+  } finally { $env:PATH = $savedPath }
   $result = Read-Result
   Require ($result.package -eq 'OpenAI.Codex_1.2.3.0_x64__fixture') 'Package identity was lost'
   Require ($result.status -eq 'app-check-needed') 'Unknown new package was claimed healthy'
