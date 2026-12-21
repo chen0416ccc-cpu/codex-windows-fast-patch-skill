@@ -10,6 +10,22 @@ does not launch an installer or modify plugin/config state without repair
 switches. Optional reports are explicit new files and contain model names,
 capabilities and local checkpoint paths, never auth/config contents.
 
+The inventory and Desktop Fast replay probes test Node before starting the
+registered CLI. They prefer an extracted runtime, or a working Node on PATH
+when the runtime lives under WindowsApps. If PATH lacks a working Node, the
+probes can use a runnable package Node. This fallback applies to these checks.
+The full build still requires its normal tooling. A failed model request is
+reported without retrying against another CLI or changing the configured model.
+
+When reusing a build directory, the standalone MSIX patcher accepts unchanged
+source archives or the exact source and output hashes from the last signed
+build in `artifacts/desktop-archives.sha256`. This local record detects stale
+work files. It contains no paths or settings and stays outside the package.
+Dry runs do not create it. If a modified work copy predates this record or
+fails verification, use a new `-OutputRoot` to keep the previous work or
+`-ForceRebuild` to replace the work copy from the selected source. Recovery
+copies must always match the source, including the presence of `webview.asar`.
+
 | JSON status | Meaning / next step |
 | --- | --- |
 | `installer-busy-or-unknown` | Wait or resolve the existing transaction; no new repair is dispatched. |

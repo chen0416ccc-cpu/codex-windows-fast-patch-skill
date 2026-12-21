@@ -606,7 +606,8 @@ function Copy-DirectoryDataOnly {
 function Copy-PackageLayout {
   param(
     [string]$SourcePackageRoot,
-    [string]$WorkPackageRoot
+    [string]$WorkPackageRoot,
+    [string]$ArchiveRecord
   )
   if ((Test-Path -LiteralPath $WorkPackageRoot) -and $ForceRebuild) {
     Remove-DirectoryRobust -Path $WorkPackageRoot -RequiredRoot (Split-Path -Parent $WorkPackageRoot)
@@ -631,8 +632,9 @@ function Copy-PackageLayout {
     if (-not (Test-Path -LiteralPath $asarPath -PathType Leaf)) {
       Fail "package copy did not produce app.asar: $asarPath"
     }
-    Assert-DesktopArchiveCopy $SourcePackageRoot $WorkPackageRoot
+    Assert-DesktopArchiveCopy $SourcePackageRoot $WorkPackageRoot -PassThru
   } else {
+    Assert-DesktopArchiveCopy $SourcePackageRoot $WorkPackageRoot -ReuseRecord $ArchiveRecord -PassThru
     Write-Log "using existing work package layout: $WorkPackageRoot"
   }
 }
@@ -4067,7 +4069,8 @@ try {
     $makeappx = Require-WindowsSdkTool 'makeappx.exe'
     $signtool = Require-WindowsSdkTool 'signtool.exe'
   }
-  Copy-PackageLayout $sourcePackageRoot $workPackageRoot
+  $archiveRecord = Join-Path $artifactsDir 'desktop-archives.sha256'
+  $sourceArchiveHashes = Copy-PackageLayout $sourcePackageRoot $workPackageRoot $archiveRecord
   Remove-OldPackageArtifacts $workPackageRoot
 
   $chromeRegistryParsing = if ($OnlyProviderRouting) { 'skipped-targeted-provider-routing' } elseif ($OnlyProjectArchiveState) { 'skipped-targeted-project-archive-state' } elseif ($OnlyThreadAutomations) { 'skipped-targeted-thread-automations' } else { Patch-ChromePluginWindowsRegistryParsing $workApp }
@@ -4105,6 +4108,7 @@ try {
     Write-Log "transactional update package version: $updateVersion"
     Invoke-MakeAppxPack $makeappx $workPackageRoot $msixPath
     Invoke-SignPackage $signtool $msixPath $cert
+    Save-DesktopArchiveRecord -Path $archiveRecord -Original $sourceArchiveHashes -DestinationRoot $workPackageRoot
     Write-Log "patched MSIX: $msixPath"
 
     if ($Install) {

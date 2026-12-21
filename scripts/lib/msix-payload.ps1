@@ -73,22 +73,56 @@ function Test-MsixPayload {
   }
 }
 
-# Validate fresh copies before patching or signing: the generated block map
-# would otherwise authenticate any corruption introduced by the copy itself.
+function Get-DesktopArchiveHashes {
+  param([string]$Root)
+  $resources = Join-Path $Root 'app\resources'
+  $app = Join-Path $resources 'app.asar'
+  $view = Join-Path $resources 'webview.asar'
+  if (-not (Test-Path -LiteralPath $app -PathType Leaf)) { throw "Missing app.asar in $Root" }
+  $appHash = (Get-FileHash -LiteralPath $app -Algorithm SHA256 -ErrorAction Stop).Hash
+  $viewHash = '-'
+  if (Test-Path -LiteralPath $view) {
+    if (-not (Test-Path -LiteralPath $view -PathType Leaf)) { throw "Invalid webview.asar in $Root" }
+    $viewHash = (Get-FileHash -LiteralPath $view -Algorithm SHA256 -ErrorAction Stop).Hash
+  }
+  return "$appHash $viewHash"
+}
+
+# Fresh copies and recovery packages must match the source byte for byte.
+# Only a reused workspace may contain the output of a prior successful build.
 function Assert-DesktopArchiveCopy {
-  param([string]$SourceRoot, [string]$DestinationRoot)
-  foreach ($name in @('app.asar', 'webview.asar')) {
-    $relative = 'app\resources\' + $name
-    $src = Join-Path $SourceRoot $relative
-    $dst = Join-Path $DestinationRoot $relative
-    if ($name -eq 'webview.asar' -and -not (Test-Path -LiteralPath $src -PathType Leaf)) {
-      if (Test-Path -LiteralPath $dst) { throw "Unexpected copied archive: $name" }
-      continue
-    }
-    if (-not (Test-Path -LiteralPath $dst -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $src -Algorithm SHA256 -ErrorAction Stop).Hash -cne
-        (Get-FileHash -LiteralPath $dst -Algorithm SHA256 -ErrorAction Stop).Hash) {
-      throw "Package copy does not preserve the original $name bytes."
+  param([string]$SourceRoot, [string]$DestinationRoot, [string]$ReuseRecord, [switch]$PassThru)
+  $original = Get-DesktopArchiveHashes $SourceRoot
+  $copy = Get-DesktopArchiveHashes $DestinationRoot
+  if ($original -cne $copy) {
+    if ($ReuseRecord) {
+      if ($original.EndsWith(' -') -ne $copy.EndsWith(' -') -or
+          -not (Test-Path -LiteralPath $ReuseRecord -PathType Leaf) -or
+          [IO.File]::ReadAllText($ReuseRecord) -cne "v1 $original $copy") {
+        throw 'Unverified working ASAR files. Use a fresh -OutputRoot or -ForceRebuild to rebuild the work copy.'
+      }
+    } elseif ($original.EndsWith(' -') -and -not $copy.EndsWith(' -')) {
+      throw 'Unexpected copied archive: webview.asar'
+    } elseif ($original.Split(' ')[0] -cne $copy.Split(' ')[0]) {
+      throw 'Package copy does not preserve the original app.asar bytes.'
+    } else {
+      throw 'Package copy does not preserve the original webview.asar bytes.'
     }
   }
+  if ($PassThru) { return $original }
+}
+
+function Save-DesktopArchiveRecord {
+  param([string]$Path, [string]$Original, [string]$DestinationRoot)
+  $copy = Get-DesktopArchiveHashes $DestinationRoot
+  if ($Original.EndsWith(' -') -ne $copy.EndsWith(' -')) { throw 'Desktop ASAR layout changed during the build.' }
+  $tmp = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+  try {
+    [IO.File]::WriteAllText($tmp, "v1 $Original $copy")
+    if ([IO.File]::Exists($Path)) {
+      [IO.File]::Replace($tmp, $Path, [NullString]::Value)
+    } else {
+      [IO.File]::Move($tmp, $Path)
+    }
+  } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
 }
