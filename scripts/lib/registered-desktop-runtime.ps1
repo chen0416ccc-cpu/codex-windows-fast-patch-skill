@@ -123,6 +123,7 @@ function Test-DesktopFastReplay {
     '26.1212.4238' { $scriptName = 'verify-desktop-fast-4238.cjs'; $expected = 4 }
     '26.1215.4371' { $scriptName = 'verify-desktop-fast-4371.cjs'; $expected = 7 }
     '26.1215.5372' { $scriptName = 'verify-desktop-fast-5372.cjs'; $expected = 7 }
+    '26.1215.8310' { $scriptName = 'verify-desktop-fast-8310.cjs'; $expected = 7 }
     default { throw 'Unsupported Desktop Fast replay version.' }
   }
   $cli = Get-RegisteredCodexModelCli $Package
