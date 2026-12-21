@@ -148,6 +148,7 @@ function Test-DesktopFastReplay {
   $configuredTierSupportsPriority = [bool](@($result.configuredServiceTiers) -contains 'priority')
   $expectedConfiguredExplicitFast = if ($result.configuredSupportsPriority) { 'priority' } else { 'rejected' }
   if ($configuredTierSupportsPriority -ne [bool]$result.configuredSupportsPriority -or
+      ($result.configuredModel -ceq $result.replayModel) -ne $configuredTierSupportsPriority -or
       [string]$result.desktopFast.configuredExplicitFast -cne $expectedConfiguredExplicitFast) {
     throw 'Inconsistent Desktop Fast replay model evidence.'
   }
