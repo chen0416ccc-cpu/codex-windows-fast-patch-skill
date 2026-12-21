@@ -112,4 +112,16 @@ foreach ($view in @('', 'webview.asar')) {
 }
 $direct = Invoke-DesktopModelProbe -NodePath $node -Probe $probe -CliPath $userCli
 Assert ($LASTEXITCODE -eq 0 -and $direct -eq $userCli -and (Test-Path -LiteralPath $direct)) 'Extracted CLI must be used in place'
+Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $node) 'Prefer working PATH Node over WindowsApps'
+$extractedNode = Join-Path $userCua 'node.exe'
+Assert ((Resolve-DesktopProbeNode $extractedNode) -eq $extractedNode) 'Preserve extracted runtime preference'
+$savedPath = $env:PATH
+try {
+  $env:PATH = $env:SystemRoot + '\System32'
+  Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $paths.Node) 'Package Node must work without PATH Node'
+  Reject { Resolve-DesktopProbeNode (Join-Path $root 'missing.exe') } '*No runnable node.exe*'
+  $env:PATH = Split-Path -Parent $userCli
+  Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination (Join-Path $env:PATH 'node.exe')
+  Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $paths.Node) 'A broken external Node must not hide package Node'
+} finally { $env:PATH = $savedPath }
 Write-Output "Registered Desktop runtime tests passed: $script:checks checks"

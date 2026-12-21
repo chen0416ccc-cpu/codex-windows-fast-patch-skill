@@ -8,9 +8,7 @@ function Get-RepairModelInventory {
     $CliPath = Get-RegisteredCodexModelCli $package
     $nodePath = (Get-RegisteredDesktopRuntimePaths $package).Node
   }
-  if (-not $nodePath -or -not (Test-Path -LiteralPath $nodePath -PathType Leaf) -or $nodePath -match '(?i)[\\/]WindowsApps[\\/]') {
-    $nodePath = (Get-Command node.exe -ErrorAction Stop | Select-Object -First 1).Source
-  }
+  $nodePath = Resolve-DesktopProbeNode -PackageNode $nodePath
   $probe = Join-Path (Split-Path -Parent $PSScriptRoot) 'probe-repair-models.cjs'
   $previousPreference = $ErrorActionPreference
   try {

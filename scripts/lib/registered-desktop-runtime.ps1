@@ -68,6 +68,29 @@ function Get-RegisteredCodexModelCli {
   return $path
 }
 
+function Resolve-DesktopProbeNode {
+  param([string]$PackageNode)
+
+  # Prefer the extracted runtime. On WindowsApps, try an external Node first
+  # but keep the package runtime available on machines without a working PATH entry.
+  $external = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1 -ExpandProperty Source
+  $candidates = if ($PackageNode -match '(?i)[\\/]WindowsApps[\\/]') {
+    @([string]$external, $PackageNode)
+  } else {
+    @($PackageNode, [string]$external)
+  }
+  foreach ($exe in ($candidates | Select-Object -Unique)) {
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) { continue }
+    try {
+      # Check the JS features used by the probes before starting a single app-server.
+      $ready = & $exe -e "require('node:assert/strict'); process.stdout.write([1].at(-1)?.toString() ?? '')" 2>$null
+      if ($LASTEXITCODE -eq 0 -and $ready -ceq '1') { return $exe }
+    } catch { continue }
+  }
+  throw 'No runnable node.exe for the Desktop model probe. Check the package runtime or Node.js on PATH.'
+}
+
 # Windows can disallow child-process execution directly from WindowsApps.
 # Run only the exact package bytes, never a different CLI found on PATH.
 function Invoke-DesktopModelProbe {
@@ -105,8 +128,8 @@ function Test-DesktopFastReplay {
   $cli = Get-RegisteredCodexModelCli $Package
   if (-not $WebviewPath) { $WebviewPath = Join-Path (Split-Path -Parent $cli) 'webview.asar' }
   $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) $scriptName
-  $node = Get-Command node.exe -ErrorAction Stop | Select-Object -First 1
-  $output = Invoke-DesktopModelProbe -NodePath $node.Source -Probe $scriptPath -CliPath $cli -WebviewPath $WebviewPath
+  $node = Resolve-DesktopProbeNode -PackageNode (Get-RegisteredDesktopRuntimePaths $Package).Node
+  $output = Invoke-DesktopModelProbe -NodePath $node -Probe $scriptPath -CliPath $cli -WebviewPath $WebviewPath
   if ($LASTEXITCODE -ne 0) { throw 'Desktop Fast replay failed; model/list and CLI wire evidence alone are insufficient.' }
   $result = ($output -join '') | ConvertFrom-Json -ErrorAction Stop
   $hasConfiguredPriority = $null -ne $result.PSObject.Properties['configuredSupportsPriority']
