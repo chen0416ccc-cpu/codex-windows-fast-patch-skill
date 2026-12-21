@@ -1,0 +1,116 @@
+'use strict';
+
+// Exercise the digest-checked settings component itself with a synthetic local
+// scope. No Desktop connection, user settings or network is needed.
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { profiles, transform, readEntry, classify } = require('./patch-provider-routing.cjs');
+const { refreshProviders } = require('./provider-routing-menu.cjs');
+
+function settingsScenario(source, options = {}) {
+  const start = source.indexOf('const cwfpSettings=');
+  const end = source.indexOf('function ev(e){let t=e?.requirements?.modelProvider', start);
+  assert(start > 0 && end > start);
+  const cache = { getQueryCache: () => ({ findAll: () => [] }), invalidateQueries: async () => {},
+    getQueryData: () => snapshot };
+  const providers = ['a', 'b', 'c'].map(id => ({ name: 'Same', host: id + '.example', id }));
+  let selected = 'a', writes = 0, snapshot;
+  const syncs = [];
+  const snap = () => ({ requirements: {}, response: { layers: ['user'], config: { model_provider: selected,
+    model_providers: { a: {}, b: {}, c: {} } } }, authMode: 'apiKey' });
+  snapshot = snap();
+  const client = { rpc: { async sendRequest(method, params) {
+    assert.equal(method, 'modelProvider/list');
+    const command = params.__cwfpRouting;
+    if (command.op === 'syncDefault') syncs.push(command.provider);
+    if (command.op === 'default') { selected = command.provider; snapshot = snap(); }
+    return { __cwfpRouting: { defaultId: options.wrongTarget ? 'a' : selected,
+      providers, managed: !!options.managed } };
+  } } };
+  const state = new Map([['client', client], ['original', null], ['edited', !!options.edited]]);
+  const scope = { queryClient: cache, get: key => state.get(key), set: (key, host, value) => state.set(key, value) };
+  const O = {
+    S: class extends Error {},
+    async W(current, host, edits, version) {
+      assert.equal(current, scope);
+      assert.equal(version, 'user');
+      assert.deepEqual(edits, [{ keyPath: 'model_provider', value: 'b', mergeStrategy: 'replace' }]);
+      writes++;
+      if (options.fail) throw Error('save failed');
+      selected = edits[0].value;
+      snapshot = snap();
+      if (options.auth) snapshot.authMode = 'changed';
+      if (options.gateway) snapshot.response.config.model_providers.b.url = 'changed';
+    },
+    async Q() {
+      if (options.disconnect) throw Error('no readback');
+      if (options.reconnect) state.set('client', { ...client });
+      return snapshot;
+    }
+  };
+  const mount = (type, props) => props;
+  const injected = {
+    n: { c: size => Array(size).fill(Symbol.for('react.memo_cache_sentinel')) },
+    a: { jsx: mount, jsxs: mount }, c: { useState: initial => [initial, () => {}], useRef: current => ({ current }) },
+    r: { g: () => scope, _: key => key === 'gateways' ? { data: snapshot, refetch: async () => {} } :
+      key === 'extra' ? {} : state.get(key) },
+    T: { u: 'client' }, R: { o: 'gateways' }, ew: 'extra', eh: 'original', ex: 'edited',
+    h: {}, g: {}, i: { j: () => cache }, u: { Ic: () => null }, o: { J: () => false },
+    w: { f: 'local' }, O, I: { h: () => providers, e: () => !!options.managed },
+    z: { I: () => options.testMismatch ? { data: { configurationKey: 'changed' } } : {} },
+    ev: () => 'current', Y: () => ({}), f: { Q: layers => layers[0] }, $: 'busy', em: null, y: {}, b: { E: () => false }
+  };
+  const { render, quick } = new Function(...Object.keys(injected), source.slice(start, end) +
+    ';return {render:ej,quick:typeof cwfpRequest==="function"?cwfpRequest:null}')(...Object.values(injected));
+  const view = () => render({ hostId: options.remote ? 'remote' : 'local' });
+  return { view, syncs, manual: async () => {
+    view().onSelect('b');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, options.managed ? 0 : 1);
+    return view();
+  }, quick: async provider => {
+    if (quick) await quick(client.rpc, { op: 'default', provider });
+    else { selected = provider; snapshot = snap(); }
+    return view();
+  } };
+}
+
+async function testMenu(archive) {
+  const plan = profiles.map(p => ({ ...p, ...transform(p, readEntry(path.join(path.dirname(archive), p.archive), p.file)) }));
+  const from = classify(plan);
+  assert(from, 'unexpected mixed modules');
+  const original = readEntry(path.join(path.dirname(archive), profiles[1].archive), profiles[1].file);
+  if (plan[1].v2) {
+    const old = settingsScenario(original.toString());
+    assert.equal((await old.manual()).restartRequired, true);
+    assert.equal((await old.quick('c')).restartRequired, true);
+    console.log('PASS reproduced native selection then quick switch restart banner on prior UI');
+  }
+  const source = plan[1].bytes.toString();
+  for (const id of ['c', 'b', 'a']) {
+    const s = settingsScenario(source);
+    assert.equal(s.view().restartRequired, false);
+    assert.equal((await s.manual()).restartRequired, false);
+    assert.deepEqual(s.syncs, ['b']);
+    const result = await s.quick(id);
+    assert.equal(result.selectedProvider, id);
+    assert.equal(result.restartRequired, false);
+  }
+  for (const flag of ['edited', 'gateway', 'auth', 'disconnect', 'reconnect', 'wrongTarget', 'remote', 'testMismatch']) {
+    const s = settingsScenario(source, { [flag]: true });
+    assert.equal((await s.manual()).restartRequired, true, flag);
+    if (flag !== 'testMismatch') assert.deepEqual(s.syncs, [], flag);
+    assert.equal((await s.quick('c')).restartRequired, true, flag);
+  }
+  assert.equal((await settingsScenario(source, { managed: true }).manual()).selectedProvider, 'a');
+  assert.equal((await settingsScenario(source, { fail: true }).manual()).selectedProvider, 'a');
+  const calls = [];
+  await refreshProviders({ invalidateQueries: async q => calls.push(q) }, 'local');
+  assert.deepEqual(calls.map(c => c.queryKey), [['config'], ['user-saved-config', 'local']]);
+  assert.equal(calls[0].predicate({ queryKey: ['config', 'gateways', 'local'] }), true);
+  assert.equal(calls[0].predicate({ queryKey: ['config', 'gateways', 'remote'] }), false);
+  console.log('PASS native settings A to B then C/B/A, conservative restart checks and scoped refresh');
+}
+
+module.exports = { testMenu };
+if (require.main === module) testMenu(process.argv[2]).catch(e => { console.error(e); process.exitCode = 1; });

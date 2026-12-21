@@ -26,7 +26,8 @@ param(
   [switch]$PatchWindowsStoreUpdateFallback,
   [Alias('OnlyCustomModels')]
   [switch]$OnlyModelExperience,
-  [switch]$DryRun
+  [switch]$DryRun,
+  [switch]$OnlyProviderRouting
 )
 
 $ErrorActionPreference = 'Stop'
@@ -54,6 +55,13 @@ function Fail {
 }
 
 function Assert-ComputerUseSurfaceOptions {
+  if ($OnlyProviderRouting -and
+      ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
+       $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyProjectArchiveState -or $OnlyThreadAutomations -or
+       $PatchThreadAutomations -or $AddLocalPluginMarketplace -or $VerifyFastModeRequest -or
+       $PatchWindows10ScreenshotHelper -or $PatchWindowsStoreUpdateFallback)) {
+    Fail '-OnlyProviderRouting must run separately from other targeted modes and unrelated repairs'
+  }
   if (($OnlyThreadAutomations -or $PatchThreadAutomations) -and
       ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
        $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyProjectArchiveState)) {
@@ -2821,6 +2829,22 @@ function Invoke-PatchAppAsar {
   }
   $nodePath = (Get-RequiredCommand 'node').Source
 
+  if ($OnlyProviderRouting) {
+    $report = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-provider-routing.cjs') @($asarPath, $WorkDir)
+    Write-Log "Provider routing patch result: $report"
+    $status = ($report | ConvertFrom-Json).status
+    if ($status -eq 'already-patched') { return $false }
+    if ($status -ne 'patched') { Fail 'Unexpected provider routing patch result' }
+    if ($DryRun) {
+      Write-Log 'dry run: validated both ASAR outputs; installed package unchanged'
+      return $false
+    }
+    foreach ($name in @('app.asar', 'webview.asar')) {
+      Copy-Item -LiteralPath (Join-Path $WorkDir $name) -Destination (Join-Path $WorkAppPath "resources\$name") -Force
+    }
+    return $true
+  }
+
   $splitProxy = if ($OnlyNodeReplProxyEnv) { Get-SplitProxyProfile $WorkAppPath }
   if (Test-Path -LiteralPath $extractDir) {
     Remove-DirectoryRobust -Path $extractDir -RequiredRoot $WorkDir
@@ -4004,6 +4028,7 @@ $OutputRoot = Resolve-OutputRoot -Candidate $OutputRoot -WasExplicit $OutputRoot
 $sourceApp = Find-CodexAppPath
 $sourcePackageRoot = Get-PackageRoot $sourceApp
 $packageShortId = Get-PackageShortId $sourcePackageRoot
+if ($OnlyProviderRouting) { $packageShortId += '-routing' }
 $workRoot = Join-Path $OutputRoot $packageShortId
 $workPackageRoot = Join-Path $workRoot 'package'
 $workApp = Join-Path $workPackageRoot 'app'
@@ -4036,11 +4061,11 @@ try {
   Copy-PackageLayout $sourcePackageRoot $workPackageRoot
   Remove-OldPackageArtifacts $workPackageRoot
 
-  $chromeRegistryParsing = if ($OnlyProjectArchiveState) { 'skipped-targeted-project-archive-state' } elseif ($OnlyThreadAutomations) { 'skipped-targeted-thread-automations' } else { Patch-ChromePluginWindowsRegistryParsing $workApp }
+  $chromeRegistryParsing = if ($OnlyProviderRouting) { 'skipped-targeted-provider-routing' } elseif ($OnlyProjectArchiveState) { 'skipped-targeted-project-archive-state' } elseif ($OnlyThreadAutomations) { 'skipped-targeted-thread-automations' } else { Patch-ChromePluginWindowsRegistryParsing $workApp }
   Write-Log "Chrome localized registry parsing patch result: $chromeRegistryParsing"
 
   # Validate the runtime inside the package copy before it can enter an MSIX.
-  if (-not ($OnlyBundledMarketplaceCopy -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyModelExperience -or $OnlyProjectArchiveState -or $OnlyThreadAutomations)) {
+  if (-not ($OnlyBundledMarketplaceCopy -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyModelExperience -or $OnlyProjectArchiveState -or $OnlyThreadAutomations -or $OnlyProviderRouting)) {
     $stagedNodeModules = Join-Path $workApp 'resources\cua_node\bin\node_modules'
     $entryInstructions = Repair-WindowsCuaEntryInstructions -NodeModulesRoot $stagedNodeModules
     Write-Log "Windows CUA entry instructions patch result: $entryInstructions"
