@@ -1,8 +1,8 @@
 interface:
   display_name: "Codex Windows Fast Patch"
-  short_description: "Check and repair Windows Codex Desktop after updates"
+  short_description: "Repair Windows Codex features and adapt to new builds"
   brand_color: "#2563EB"
-  default_prompt: "Use $codex-windows-fast-patch to report the installed and latest skill versions in chat, diagnose my Windows Codex Desktop issue and verify the requested repair."
+  default_prompt: "Use $codex-windows-fast-patch to repair the requested Windows Codex features. Check for updates once, inspect the installed build, adapt locally if it changed, and verify each requested outcome."
 
 policy:
   allow_implicit_invocation: true

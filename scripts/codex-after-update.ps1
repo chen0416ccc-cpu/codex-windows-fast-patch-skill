@@ -1,6 +1,7 @@
 [CmdletBinding(SupportsShouldProcess = $true)]
 param(
   [switch]$CheckApp,
+  [switch]$Json,
   [switch]$RepairPlugins,
   [switch]$RepairApp,
   [switch]$Offline,
@@ -32,8 +33,29 @@ function Invoke-PluginCheck {
   try {
     $ErrorActionPreference = 'Continue'
     # Do not merge native stderr into a Stop pipeline under PowerShell 5.1.
-    & $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $pluginScript $mode -VerifyAllBundledPluginsAvailable | Out-Host
-    return [int]$LASTEXITCODE
+    $lines = @(& $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $pluginScript $mode -VerifyAllBundledPluginsAvailable 2>&1)
+    $code = [int]$LASTEXITCODE
+    $report.plugins = [ordered]@{ status = 'passed'; coreExitCode = $null; reason = $null }
+    if ($code -ne 0) {
+      $text = $lines -join [Environment]::NewLine
+      $report.plugins.status = 'failed'
+      # Do not include config, CLI output, user paths or credentials in errors.
+      $report.plugins.reason = switch -Regex ($text) {
+        'descriptor set does not match the installed package' {
+          if ($text -match 'deep-research:\s*<=') { 'missing-deep-research-descriptor' } else { 'descriptor-set-drift' }
+          break
+        }
+        'descriptor version does not match' { 'descriptor-version-drift'; break }
+        'supported manifest-only profile' { 'chrome-host-profile'; break }
+        'NODE_REPL_TRUSTED_CODE_PATHS' { 'desktop-trusted-paths'; break }
+        default { 'inspect-strict-runtime-output' }
+      }
+      if (!$Repair) {
+        $null = & $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $pluginScript -StrictVerifyOnly 2>&1
+        $report.plugins.coreExitCode = [int]$LASTEXITCODE
+      }
+    } elseif (!$Repair) { $report.plugins.coreExitCode = 0 }
+    return $code
   } finally { $ErrorActionPreference = $previousPreference }
 }
 
@@ -76,7 +98,15 @@ try {
     }
     $text = [IO.File]::ReadAllText($stdout) + [Environment]::NewLine + [IO.File]::ReadAllText($stderr)
     if ($process.ExitCode -ne 0) {
-      return [pscustomobject]@{ Status = 'unsupported'; Results = @{}; Reason = 'Full package dry run failed. Review the current source layout before repair.' }
+      $reason = switch -Regex ($text) {
+        'Unsupported split webview|Ambiguous Desktop model assets|Expected one complete supported desktop' { 'split-layout'; break }
+        'Unsupported or partial desktop asset|Unsupported native asset|Missing native behavior' { 'desktop-asset'; break }
+        'ASAR integrity|[Ii]ntegrity host' { 'archive-integrity'; break }
+        'syntax failed|SyntaxError' { 'syntax'; break }
+        'robocopy failed|package copy did not produce' { 'package-copy'; break }
+        default { 'dry-run-failed' }
+      }
+      return [pscustomobject]@{ Status = 'unsupported'; Results = @{}; Reason = $reason; Next = 'Run inspect-desktop-compatibility.cjs against the source resources and review the failing dry run independently of plugin state.' }
     }
     return Get-PostUpdatePatchAssessment -LogText $text -HasUltraModels $HasUltraModels
   } finally {
@@ -117,7 +147,7 @@ if (-not $package -or [string]$package.Status -ne 'Ok') { throw 'No healthy curr
 $report = [ordered]@{
   schemaVersion = 1; package = $package.PackageFullName; status = 'checking'; transaction = $null
   skillUpdate = @{ Status = 'resume'; Reason = 'Preserve pinned deployment files.' }
-  models = $null; pluginExitCode = $null; app = $null; action = 'none'
+  models = $null; pluginExitCode = $null; plugins = $null; app = $null; issues = @(); action = 'none'
   limits = @('Package/CLI/runtime contracts only; visible menus, native screenshot/input and upstream speed are not verified.')
 }
 $transaction = Get-PostUpdateTransaction -LogRoot $logRoots -StatusScript $statusScript
@@ -140,7 +170,7 @@ if ($transactionStatus -in @('installed-needs-verification', 'verified-cleanup-n
     }
     $retain = @()
     if ($KeepArtifacts) { $retain += '-KeepArtifacts' }
-    & $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $finalizerScript -StatePath $transaction.StatePath @retain | Out-Host
+    $null = & $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $finalizerScript -StatePath $transaction.StatePath @retain
     if ($LASTEXITCODE -ne 0) { throw 'Existing installation acceptance did not pass; no new installer was started.' }
     $report.action = 'existing-installation-finalized'
     $report.status = 'verified-contracts'
@@ -156,7 +186,11 @@ try {
   $report.skillUpdate = @{ Status = 'check-failed'; Reason = 'Inspect the skill checkout separately.' }
 }
 try { $inventory = Get-RepairModelInventory; $report.models = $inventory } catch {
-  $report.status = 'model-probe-failed'; Write-UpdateReport $report
+  $report.status = 'model-probe-failed'
+  $report.issues += 'model-probe-failed'
+  $report.pluginExitCode = Invoke-PluginCheck
+  if ($report.pluginExitCode -ne 0) { $report.issues += 'plugin-repair-needed' }
+  Write-UpdateReport $report
   if ($RepairApp) { throw 'Model capabilities are unknown; no installation was started.' }
   return
 }
@@ -178,6 +212,10 @@ if ($CheckApp -or $RepairApp) {
   $app = Invoke-PackageGateCheck -AppPath (Join-Path $package.InstallLocation 'app') -Models $CustomModels -HasUltraModels $hasUltra
 }
 $report.app = $app
+if ($pluginExit -ne 0) { $report.issues += 'plugin-repair-needed' }
+if ($app.Status -eq 'unsupported') { $report.issues += 'unsupported-app-layout' }
+if ($app.Status -eq 'repair-needed') { $report.issues += 'app-repair-needed' }
+if ($app.Status -eq 'not-checked') { $report.issues += 'app-check-needed' }
 $report.status = Get-PostUpdateDecision -TransactionStatus $transactionStatus -PluginExitCode $pluginExit -AppStatus $app.Status -ModelProbePassed $true
 if ($RepairApp -and $report.status -eq 'app-repair-needed') {
   # Repeat the transaction/package checks immediately before dispatch. The
@@ -192,7 +230,7 @@ if ($RepairApp -and $report.status -eq 'app-repair-needed') {
     $launchParameters = @{ CustomModels = $CustomModels }
     if ($KeepArtifacts) { $launchParameters.KeepArtifacts = $true }
     if ($DataRoot) { $launchParameters.DataRoot = $DataRoot }
-    & $launcherScript @launchParameters
+    if ($Json) { $null = & $launcherScript @launchParameters 6>&1 } else { & $launcherScript @launchParameters }
     $report.action = 'installer-dispatched'
     $report.status = 'awaiting-installation-and-acceptance'
   }

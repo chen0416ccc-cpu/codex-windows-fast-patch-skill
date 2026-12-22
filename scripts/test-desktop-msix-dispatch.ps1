@@ -33,6 +33,8 @@ $DryRun=$true
 $LogPrefix='fixture'
 $names=@($ast.ParamBlock.Parameters.Name.VariablePath.UserPath|Where-Object{$_ -like 'Only*' -or $_ -like 'Patch*'})
 $checks=0
+$variants = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'desktop-2612155372-model-variants.json') -Raw | ConvertFrom-Json
+$sevenPaths = @('26.1215.4371.0','26.1215.5372.0') + @($variants.version)
 try {
   foreach($mode in @('full','models','marketplace','heartbeat','full-heartbeat')) {
     foreach($name in $names){Set-Variable -Name $name -Value $false -Scope Script}
@@ -52,13 +54,14 @@ try {
     if(Invoke-PatchAppAsar $app $app $work){throw 'DryRun requested package replacement'}
     $entry=$reports|Where-Object{$_ -match '^(Pinned desktop|Model Experience pinned desktop|bundled marketplace copy pinned desktop|Thread automation instructions) patch result:'}
     if(-not $entry){throw "Dispatcher skipped the pinned $mode profile"}
-    $needsFast = $mode -in @('full','models','full-heartbeat') -and
-      [bool]($entry -match '"version":\s*"26\.(?:1212\.4238|1215\.(?:4371|5372|8310))\.0"')
+    $desktopLine = @($entry | Where-Object { $_ -match '^(Pinned desktop|Model Experience pinned desktop)' })[0]
+    $version = if ($desktopLine) { ($desktopLine.Substring($desktopLine.IndexOf(':')+1) | ConvertFrom-Json).version }
+    $needsFast = $mode -in @('full','models','full-heartbeat') -and ($version -in $sevenPaths -or $version -eq '26.1212.4238.0')
     $replays=@($reports | Where-Object {$_ -like 'Desktop Fast fixture replay: *'})
     if($replays.Count -ne [int]$needsFast){throw "Unexpected Desktop Fast replay count for $mode"}
     if($needsFast){
       $fast=($replays[0].Substring('Desktop Fast fixture replay: '.Length)|ConvertFrom-Json).desktopFast
-      if($fast.ui -ne 6 -or $fast.requests -ne $(if ($entry -match "1215\.(?:4371|5372|8310)") {7} else {4}) -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
+      if($fast.ui -ne 6 -or $fast.requests -ne $(if ($version -in $sevenPaths) {7} else {4}) -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
       $checks++
     }
     foreach($line in $entry) {

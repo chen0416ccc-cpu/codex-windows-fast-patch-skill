@@ -34,7 +34,12 @@ Write-Fixture 'install-computer-use-local.ps1' @'
 param([switch]$StrictVerifyOnly,[switch]$VerifyOnly,[switch]$VerifyAllBundledPluginsAvailable)
 $status=Join-Path $PSScriptRoot 'plugin-broken'
 if($VerifyOnly){[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'plugin-repaired'),'yes');[IO.File]::Delete($status)}
-if(Test-Path -LiteralPath $status){exit 7};exit 0
+Write-Host 'Fixture output must stay out of JSON'
+if((Test-Path -LiteralPath $status) -and $VerifyAllBundledPluginsAvailable){
+  Write-Host 'stable bundled marketplace descriptor set does not match the installed package: deep-research:<='
+  exit 7
+}
+exit 0
 '@
 Write-Fixture 'start-model-experience-repair.ps1' @'
 param([string[]]$CustomModels,[switch]$KeepArtifacts)
@@ -144,6 +149,15 @@ try {
   Write-Fixture 'patch-report.txt' ($changed.Replace('locale i18n patch result: patched','locale i18n patch result: unfamiliar'))
   $result = Read-Result @{RepairApp=$true}
   Require ($result.status -eq 'unsupported-app-layout') 'Unknown layout was not rejected'
+  Write-Fixture 'plugin-broken' 'yes'
+  $result = Read-Result @{CheckApp=$true;Json=$true}
+  Require ($result.status -eq 'unsupported-app-layout' -and $result.pluginExitCode -eq 7 -and
+    $result.issues -contains 'unsupported-app-layout' -and $result.issues -contains 'plugin-repair-needed' -and
+    $result.plugins.coreExitCode -eq 0 -and $result.plugins.reason -eq 'missing-deep-research-descriptor') 'Plugin drift masked a separate package error'
+  Write-Fixture 'patch-report.txt' $changed
+  $result = Read-Result @{CheckApp=$true;Json=$true}
+  Require ($result.issues -contains 'app-repair-needed' -and $result.issues -contains 'plugin-repair-needed') 'Known package drift hidden'
+  Remove-Marker 'plugin-broken'
   Require (-not(Test-Path -LiteralPath (Join-Path $root 'installer-called'))) 'Unknown layout launched an installer'
   Write-Fixture 'patch-report.txt' $healthy
   Set-State 'verified-complete'

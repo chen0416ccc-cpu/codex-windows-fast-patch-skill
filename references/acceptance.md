@@ -2,6 +2,14 @@
 
 Use only the sections that match the requested repair. Report the package identity, result, evidence and limits separately for each.
 
+## Verify the requested outcome
+
+Reproduce the original request against the result. If a release is unlisted, [adapt locally](local-adaptation.md) and repeat the failed check. A refusal to deploy unidentified bytes is a useful negative test. It does not complete the user's repair.
+
+- Non-phone control has separate outcomes for the Windows helper, actual capture and input, the in-app browser, and an external browser when requested. Keep failed and untested outcomes visible. Investigate a missing browser even if registration passes.
+- For a routing request verify six current modules, the tab strip, the installed build, and the requested menu and switching behavior. An isolated core test proves its own local transactions. It does not prove a live provider received a request. Never send a real conversation to a new provider as a test without permission.
+- For a combined request verify the two results on the same candidate, then repeat the applicable checks on the registered installation. Continue independent checks when one fails. Keep a missing optional descriptor separate from the core runtime.
+
 ## Default Verification Without Desktop Input
 
 Ordinary repair, upgrade, and "verify all features" requests use background checks by default. Do not open Calculator, Notepad, Task Manager, or another test app; activate, restore, move, or close native windows; or send clicks, scrolling, drags, or keyboard input just to demonstrate that the repair worked. Do not substitute another app or an external-process input driver for the same intrusive test.
@@ -23,7 +31,7 @@ If an authorized Windows screenshot shows another app while the target's accessi
 - The install log launches the patched Desktop package through its AppUserModelId, avoiding direct-executable access failures under `WindowsApps`.
 - The manifest-declared Codex Desktop process stays alive from the installed package, currently `...\app\ChatGPT.exe` on newer builds and `...\app\Codex.exe` on older builds.
 - Fast Mode verification reaches `/v1/responses` and logs `request wire service_tier=priority`; `/v1/models` probes alone do not pass verification. When the app-server fallback is used, it also logs `thread/start serviceTier=priority`.
-- For 4238, 4371, 5372 and 8310 require the [Desktop Fast replay](desktop-profiles.md#desktop-fast-replay). Record the configured model (`configuredModel`, `configuredServiceTiers`, `configuredSupportsPriority`, `configuredExplicitFast`) separately from the priority-capable `replayModel` used for Fast UI/request evidence.
+- For 4238, 4371, 5372, 8310 and 9514 require the [Desktop Fast replay](desktop-profiles.md#desktop-fast-replay). Record the configured model (`configuredModel`, `configuredServiceTiers`, `configuredSupportsPriority`, `configuredExplicitFast`) separately from the priority-capable `replayModel` used for Fast UI/request evidence.
 - The patch log includes `fast-mode UI patch result` and `locale i18n patch result`, each either `patched` or `already-patched`.
 - The patch log includes `custom models patch result`, and the patched model filter contains all configured custom model IDs.
 

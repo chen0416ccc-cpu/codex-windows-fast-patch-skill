@@ -13,6 +13,30 @@ function Test-Refusal([scriptblock]$Action,[string]$Reason){
 }
 $run=Join-Path $TemporaryRoot ('routing-test-'+[guid]::NewGuid().ToString('N'))
 New-ProviderRunDirectory $run
+# Exercise the shared snapshot with an isolated Desktop home, never the real one.
+$fake=Join-Path $run 'fixture-home'
+$null=New-Item -ItemType Directory -Path "$fake\skills" -Force
+[IO.File]::WriteAllText("$fake\config.toml",'model = "fixture"')
+[IO.File]::WriteAllText("$fake\session_index.jsonl",'{}')
+@'
+from pathlib import Path
+import sys, sqlite3
+for name in ('state_5.sqlite', 'cwfp-provider-routing-v1.sqlite'):
+    db=sqlite3.connect(Path(sys.argv[1])/name)
+    db.execute('create table test(n integer)')
+    db.execute('insert into test values (42)')
+    db.commit()
+    db.close()
+'@ | & python -I -X utf8 - $fake
+if($LASTEXITCODE){throw 'SQLite fixture setup failed'}
+$snap=New-ProviderStateSnapshot -Run $run -Desktop $fake
+if($snap.hashes.Count -ne 4 -or $snap.hashes['config.toml'] -cne (Get-FileHash "$fake\config.toml").Hash){throw 'Incomplete provider snapshot'}
+foreach($db in @('state_5.sqlite','cwfp-provider-routing-v1.sqlite')){
+  & python -I -c "import sqlite3,sys;assert sqlite3.connect(sys.argv[1]).execute('select n from test').fetchone()==(42,)" "$($snap.path)\$db"
+  if($LASTEXITCODE){throw 'SQLite snapshot readback failed'}
+}
+Test-Refusal {New-ProviderStateSnapshot -Run $run -Desktop $fake} 'already has a backup'
+Write-Host 'PASS isolated provider snapshot, config, index, both SQLite copies and duplicate refusal'
 $id=[guid]::NewGuid().ToString('N')
 $dir=Join-Path $run $id
 $null=New-Item -ItemType Directory -Path $dir

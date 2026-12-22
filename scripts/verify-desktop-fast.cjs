@@ -22,8 +22,7 @@ const builds = {
   }
 };
 // These builds ship the same pinned rules, network modules and Fast contracts.
-builds['26.1215.5372.0'] = builds['26.1215.4371.0'];
-builds['26.1215.8310.0'] = builds['26.1215.4371.0'];
+for (const {version} of desktop.routingLayouts) builds[version] = builds['26.1215.4371.0'];
 const published = Symbol('published host state');
 const preference = Symbol('thread speed');
 
@@ -226,3 +225,9 @@ module.exports = function forVersion(version, run) {
   return {loadDesktop: read => loadDesktop(read, version), readDesktop: input => readDesktop(input, version),
     makeHost, fixture, readHost, verify};
 };
+
+if (require.main === module) {
+  const [version] = process.argv.splice(2, 1);
+  assert(Object.hasOwn(builds, version), 'Unknown Desktop replay profile');
+  module.exports(version, true);
+}

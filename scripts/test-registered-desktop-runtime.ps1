@@ -124,4 +124,9 @@ try {
   Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\where.exe') -Destination (Join-Path $env:PATH 'node.exe')
   Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $paths.Node) 'A broken external Node must not hide package Node'
 } finally { $env:PATH = $savedPath }
+Assert ((Get-DesktopFastReplayRequests '26.1212.4238.1') -eq 4) '4238 retains four request paths'
+foreach ($v in @('26.1215.4371.0','26.1215.5372.1','26.1215.8310.1','26.1215.9514.2')) {
+  Assert ((Get-DesktopFastReplayRequests $v) -eq 7) "Seven request paths required for $v"
+}
+Assert ((Get-DesktopFastReplayRequests '1.2.3.4') -eq 0) 'Unrelated releases have no inferred replay'
 Write-Output "Registered Desktop runtime tests passed: $script:checks checks"

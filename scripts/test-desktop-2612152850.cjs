@@ -12,10 +12,10 @@ const heartbeat = require('./patch-thread-automations.cjs');
 const {patchSource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass the extracted original 26.1215.2850.0, 26.1215.4371.0, 26.1215.5372.0 or 26.1215.8310.0 Desktop archives');
+assert(root, 'Pass extracted originals for Desktop 2850, 4371 or a reviewed 5372-family variant');
 const models = ['fixture-model'];
 const plan = desktop.planFiles(root, models);
-assert(['26.1215.2850.0', '26.1215.4371.0', '26.1215.5372.0', '26.1215.8310.0'].includes(plan.version));
+assert(['26.1215.2850.0', '26.1215.4371.0', ...desktop.routingLayouts.map(l => l.version)].includes(plan.version));
 const current = plan.version !== '26.1215.2850.0';
 assert.equal(plan.targets.length, 18);
 assert.equal(plan.native.length, 5);

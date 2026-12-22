@@ -10,8 +10,7 @@ transaction, live models and strict plugin/runtime contracts; `-CheckApp` runs a
 complete package dry run in disposable scratch space. A passing plugin check
 without accepted current-package evidence is `app-check-needed`, not app health.
 `-RepairPlugins -RepairApp` is an explicit repair path, never a watcher. Resume
-pending acceptance rather than deploying again, and reject unknown layouts or
-installer state before launch. Do not schedule or automatically invoke it unless
+pending acceptance without deploying again. For an unknown layout [adapt the repair locally](local-adaptation.md). Resolve unknown installer state before launch. Do not schedule or automatically invoke it unless
 the user requests that behavior. The recoverable launcher resolves default
 CustomModels from live model/list; explicit CustomModels remain available when
 the CLI cannot load the catalog. Never fabricate reasoning or service tiers.
@@ -68,6 +67,8 @@ The normal `scripts\repatch-codex-windows.ps1` preflight recognizes one package-
 When Chrome session/tab commands or the browser portion of `cua.getState()` report `Codex auth token is unavailable` under an explicitly non-OpenAI-auth custom provider, read the Chrome custom-provider request-header case in `references/restriction-debug-cases.md`. The supported local service overlay keeps agent request headers ON; it does not forge a login, change provider/auth files, disable other policies, or modify trusted browser-client bytes. The local installer reapplies the hash-guarded overlay after cache refresh. Both repair and strict verification include browser/chrome plugin copies and the current `cua_node` runtime's `@oai/browser-desktop/service`, each checked against its own installed-package source. Unknown official source hashes explicitly skip only this overlay without claiming the auth error is repaired; missing current runtime services and unknown, mixed-version, or partial files under a supported source fail before any overlay write. After applying it, reset only the current JavaScript kernel and verify real Chrome navigation and input; do not reinstall Desktop for this error.
 
 ## Desktop workflow
+
+If the user also requested provider switching, follow the [combined procedure](local-adaptation.md#combined-repair) when a full repair is justified. A provider-only preview or the default full installer alone cannot verify both requests.
 
 1. If the task may modify `config.toml`, skills, marketplaces, or MCP server settings, create a state snapshot first:
 

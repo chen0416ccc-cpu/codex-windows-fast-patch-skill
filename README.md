@@ -25,7 +25,7 @@
 
 </div>
 
-这是社区维护的 **Agent Skill**，提供诊断流程与修复脚本，不是官方客户端，也不是适用于所有版本的一键安装器。
+这是社区维护的 **Agent Skill**。仓库里的已验证版本可以直接复用。遇到更新的客户端，Agent 会[在本机对照已知版本继续适配](references/local-adaptation.md)，找出变化的模块、验证修改并重新预演。你无需等作者逐版发布，也无需把私人修复上传到 GitHub。若证据不足，Agent 应保留原件并说明具体卡在哪一步。
 
 > [!WARNING]
 > **仅支持 Windows。部分修复包含重新安装 Codex 的步骤。** 期间应用会关闭，当前对话可能中断；安装完成后重新打开 Codex，回到原修复对话发送“继续”即可接着处理。具体见[重装说明](#哪些修复会重新安装-codex)。
@@ -155,7 +155,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1" -Install
 ```
 
-支持 Windows x64 `26.1215.5372.0` 原版和同一构建中已验证的旧版会话提供商补丁。安装脚本通过 `-OnlyProviderRouting` 单独处理此功能，核对两个 ASAR 中六个模块的 SHA-256。已安装当前版本时自动结束，遇到未知或混装版本时停止。
+已登记 Windows x64 `26.1215.5372`、`8310`、`9514` 及能还原到对应原件的旧版补丁。单独安装走 `-OnlyProviderRouting`，检查两个 ASAR 的六个模块、标签栏和包版本。已是当前补丁时跳过重装。遇到新版本先在本机比对和验证，禁止直接写入未知或混装文件。
+
+同时要求完整非手机修复和供应商切换时，按[组合修复流程](references/local-adaptation.md#combined-repair)使用 `-WithProviderRouting`，在同一份候选包中预演、回读并验收。默认关闭这个选项。只修本地插件时，无需为它重装客户端。
 
 **报错后切不动时**，先看[会话提供商排查手册](references/provider-routing-troubleshooting.md)。客户端会先确认上一轮已经结束，再切换这条会话的提供商。菜单操作不重发消息。切换失败时，核对原因后点目标旁的「点击重试」。确认打勾且模型受支持后，再重试原消息一次。手册附带只读诊断脚本、故障对照表、安装中断处理和离线测试。
 

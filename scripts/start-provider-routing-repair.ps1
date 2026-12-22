@@ -23,8 +23,8 @@ foreach($scope in @('Process','User','Machine')){
 }
 $pkg=Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1
 if(!$pkg -or $pkg.Status -ne 'Ok' -or $pkg.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or
-   $pkg.Architecture -ine 'x64' -or ([version]$pkg.Version).ToString(3) -cne '26.1215.5372'){
-  throw 'This provider profile requires a healthy Windows x64 Codex 26.1215.5372 package.'
+   $pkg.Architecture -ine 'x64'){
+  throw 'Provider routing requires a healthy Windows x64 Codex package.'
 }
 $expected=$pkg.PackageFullName
 $layout=Get-RepairStorageLayout -DataRoot $DataRoot
@@ -35,6 +35,11 @@ $ps=Join-Path $PSHOME 'powershell.exe'
 $patcher=Join-Path $PSScriptRoot 'patch_codex_fast_mode_windows_msix.ps1'
 $application=Join-Path $pkg.InstallLocation 'app'
 $null=Get-Command node.exe -CommandType Application -ErrorAction Stop
+$profile=([version]$pkg.Version).ToString(3)+'.0'
+$inspection=& node "$PSScriptRoot\patch-provider-routing.cjs" --inspect "$application\resources\app.asar"
+if ($LASTEXITCODE -ne 0) { throw 'Check the module delta with inspect-desktop-compatibility.cjs before building.' }
+$checked=$inspection | ConvertFrom-Json
+if ($checked.profile -cne $profile -or $checked.modules -ne 6) {throw 'Routing resources do not match the registered package. Inspect the local build.'}
 New-ProviderRunDirectory -Path $run
 New-ProviderRunDirectory -Path $stage
 Set-ProviderArtifactMarker $stage $run
@@ -56,6 +61,7 @@ try {
   if($report.Count -ne 1){throw 'Missing or ambiguous preview report'}
   $line=$report[0].Line
   $preview=$line.Substring($line.IndexOf($marker)+$marker.Length) | ConvertFrom-Json
+  if ($preview.profile -cne $profile -or $preview.from -cne $checked.from) {throw 'Routing inputs changed during preview'}
   if($preview.status -ceq 'already-patched'){
     $finishedPreview=$true
     Write-Host 'already-patched. No signing, restart or installation needed.'

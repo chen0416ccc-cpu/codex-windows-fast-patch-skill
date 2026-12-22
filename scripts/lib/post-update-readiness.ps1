@@ -79,9 +79,9 @@ function Get-PostUpdateDecision {
   if ($TransactionStatus -in @('installer-running', 'installer-status-unknown', 'different-user')) { return 'installer-busy-or-unknown' }
   if ($TransactionStatus -in @('installed-needs-verification', 'verified-cleanup-needed')) { return 'resume-verification' }
   if (-not $ModelProbePassed) { return 'model-probe-failed' }
+  if ($AppStatus -eq 'unsupported') { return 'unsupported-app-layout' }
   if ($PluginExitCode -ne 0) { return 'plugin-repair-needed' }
   if ($AppStatus -eq 'repair-needed') { return 'app-repair-needed' }
-  if ($AppStatus -eq 'unsupported') { return 'unsupported-app-layout' }
   if ($AppStatus -eq 'present' -or $TransactionStatus -eq 'verified-complete') { return 'verified-contracts' }
   return 'app-check-needed'
 }

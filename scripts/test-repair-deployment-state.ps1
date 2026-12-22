@@ -69,6 +69,9 @@ Write-RepairDeploymentState -Path $keepState -State $roundTripAccepted
 & (Join-Path $PSScriptRoot 'complete-model-experience-repair.ps1') -StatePath $keepState | Out-Null
 $kept = Read-RepairDeploymentState $keepState
 Assert ($kept.stage -eq 'verified-complete' -and $kept.cleanupStatus -eq 'retained-requested') 'resume retains a previously requested build'
+$kept | Add-Member -NotePropertyName withProviderRouting -NotePropertyValue 'false'
+Assert-Throws { Write-RepairDeploymentState $keepState $kept } 'provider routing scope must be a boolean'
+$kept.withProviderRouting = $true
 $kept.keepArtifacts = 'false'
 Assert-Throws { Write-RepairDeploymentState $keepState $kept } 'retention policy must be a boolean'
 $nonPriorityReplayEvidence = [pscustomobject]@{

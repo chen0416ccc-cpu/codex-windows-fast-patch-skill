@@ -1,5 +1,7 @@
 # Windows Computer Use and browser repair
 
+For an unfamiliar host or runtime, [compare the actual shipped version and adapt the verifier](local-adaptation.md). Re-run the public strict check, then investigate the original symptom. When the browser inventory omits Chrome, distinguish native host discovery, extension state, connection and navigation. Keep in-app navigation and Windows helper checks independent. A Windows helper that lists windows has only demonstrated enumeration.
+
 Start with `-StrictVerifyOnly` on the active package or runtime. See [background checks](acceptance.md#default-verification-without-desktop-input) before using any application. For a known issue search [restriction cases](restriction-debug-cases.md) by exact error.
 
 ## Computer Use Only

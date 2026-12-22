@@ -5,6 +5,7 @@ param(
   [string]$PreparedTranscriptPath,
   [string[]]$CustomModels,
   [string]$DataRoot,
+  [switch]$WithProviderRouting,
   [switch]$KeepArtifacts
 )
 
@@ -55,6 +56,11 @@ if (-not $PSBoundParameters.ContainsKey('CustomModels')) {
 }
 if (@($CustomModels).Count -eq 0) { throw 'CustomModels must not be empty.' }
 
+if ($WithProviderRouting) {
+  if ($ResumePreparedBuild) { throw 'A prepared build cannot acquire new routing edits. Inspect its saved run.' }
+  & python.exe -I -c 'import sqlite3,sys,tomllib'
+  if ($LASTEXITCODE -ne 0) { throw 'Provider routing requires Python 3.11+ with SQLite.' }
+}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
 $sid = $identity.User.Value
@@ -88,6 +94,7 @@ if (Test-Path -LiteralPath $transcriptPath) { throw "Repair transcript already e
 $payload = [ordered]@{
   Runner = $runner
   DataRoot = $dataRoot
+  WithProviderRouting = [bool]$WithProviderRouting
   KeepArtifacts = [bool]$KeepArtifacts
   OutputRoot = $outputRoot
   TranscriptPath = $transcriptPath
@@ -104,6 +111,7 @@ $payloadJson = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__PA
 $payload = $payloadJson | ConvertFrom-Json
 & $payload.Runner `
   -DataRoot $payload.DataRoot `
+  -WithProviderRouting:([bool]$payload.WithProviderRouting) `
   -KeepArtifacts:([bool]$payload.KeepArtifacts) `
   -OutputRoot $payload.OutputRoot `
   -TranscriptPath $payload.TranscriptPath `
@@ -142,6 +150,14 @@ if ($PSCmdlet.ShouldProcess($package.PackageFullName, 'Start independent elevate
   $null = Assert-LocalDirectory -Path $dataRoot -Create
   $null = Assert-LocalDirectory -Path $runRoot -Create
   $null = Assert-LocalDirectory -Path $logRoot -Create
+  if ($WithProviderRouting) {
+    . (Join-Path $PSScriptRoot 'lib\provider-routing-deployment.ps1')
+    $privateRun = Join-Path $dataRoot "combined-routing-snapshots\$suffix"
+    New-ProviderRunDirectory -Path $privateRun
+    $snapshot = New-ProviderStateSnapshot -Run $privateRun
+    $snapshot | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$privateRun\snapshot.json" -Encoding UTF8
+    Write-Host "Private provider state snapshot: $($snapshot.path)"
+  }
   try {
     $process = Start-Process -FilePath $powershellExe -Verb RunAs -ArgumentList $arguments -WindowStyle Hidden -PassThru -ErrorAction Stop
   } catch {

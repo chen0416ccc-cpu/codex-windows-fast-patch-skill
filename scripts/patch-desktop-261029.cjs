@@ -27,24 +27,22 @@ function replaceOnce(source, before, after) {
   return source.replace(before, () => after);
 }
 
-// Later 26.1029 builds rename hashed bundles while keeping every anchor; each
-// variant pins the renamed file and its complete original hash.
-// 8310 changes only the model chunk relative to the 5372 layout.
+// Reviewed model-only deltas. One entry feeds detection, replay and routing.
+// Never load candidates from the Desktop installation or a user-writable cache.
 const desktop2612155372 = require('./desktop-2612155372-profiles.json');
-const desktop2612158310 = {
-  version: '26.1215.8310.0',
-  files: {
-    ...desktop2612155372.files,
-    'webview/assets/async/749749.fcffb33be0.js': {
-      file: 'webview/assets/async/749749.7171ffa93a.js',
-      sha256: '20ec5eaeb0b422338317eb6891971a08f5a8cc40eedfc10d0d9dd8e686713a53'
-    }
-  }
-};
+const variants = require('./desktop-2612155372-model-variants.json');
+const modelKey = 'webview/assets/async/749749.fcffb33be0.js';
+const routingLayouts = [desktop2612155372];
+for (const {version, file, sha256} of variants) {
+  assert(/^\d+\.\d+\.\d+\.0$/.test(version) && /^webview\/assets\/async\/\d+\.[a-f0-9]+\.js$/.test(file) &&
+    /^[a-f0-9]{64}$/.test(sha256), 'Invalid reviewed model variant');
+  assert(!routingLayouts.some(p => p.version === version || p.files[modelKey].file === file), 'Duplicate model variant');
+  routingLayouts.push({version, files: {...desktop2612155372.files, [modelKey]: {file, sha256}}});
+}
 
 function layouts() {
   return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850, { ...desktop2612154371,
-    variants: [desktop2612155372, desktop2612158310],
+    variants: routingLayouts,
   }].flatMap(layout => [
     { version: layout.version, files: layout.files, native: layout.native },
     ...(layout.variants ?? []).map(variant => {
@@ -215,8 +213,18 @@ function patchFiles(root, backupRoot, models, checkOnly = false, scope = 'deskto
     status: target.status, kinds: target.kinds, sha256: hash(target.source) })), native: plan.native };
 }
 
-module.exports = { manifest, layouts, resolveManifest, modelExperienceKinds, validateModels, restore, transform, planFiles, patchFiles };
+module.exports = { manifest, routingLayouts, layouts, resolveManifest, modelExperienceKinds, validateModels, restore, transform, planFiles, patchFiles };
 if (require.main === module) {
+  if (process.argv.length === 4 && process.argv[2] === '--identify') {
+    const has = file => fs.existsSync(path.join(process.argv[3], file));
+    const matches = layouts().filter(l => l.files.some(p => p.edits.some(e => e.kind === 'custom-models') && has(p.file)));
+    assert(matches.length <= 1, 'Ambiguous Desktop model assets. Inspect both archives before patching.');
+    const version = matches[0]?.version;
+    const split = version && layouts().findIndex(l => l.version === version) >= layouts().findIndex(l => l.version === desktop26112312889.version);
+    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version)].includes(version);
+    console.log(JSON.stringify({version: version || null, split: !!split, replay}));
+    return;
+  }
   const [root, backupRoot, modelsJson, ...flags] = process.argv.slice(2);
   assert(root && backupRoot && modelsJson && flags.every(flag => ['--check', '--model-experience', '--bundled-marketplace'].includes(flag)) &&
     new Set(flags).size === flags.length && !(flags.includes('--model-experience') && flags.includes('--bundled-marketplace')),

@@ -121,7 +121,8 @@ try {
   Assert-MsixExternalExecutor $src
   $state.version=[string]$src.Version
   $v=[version]$src.Version
-  if($src.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or $v.ToString(3) -cne '26.1215.5372' -or
+  if($src.PackageFamilyName -cne 'OpenAI.Codex_2p2nqsd0c76g0' -or $src.Architecture -ine 'x64' -or
+     $plan.patch.profile -cne ($v.ToString(3)+'.0') -or $plan.recovery.profile -cne $plan.patch.profile -or
      $plan.patch.version -cne [version]::new($v.Major,$v.Minor,$v.Build,$v.Revision+1).ToString() -or
      $plan.recovery.version -cne [version]::new($v.Major,$v.Minor,$v.Build,$v.Revision+2).ToString() -or
      $plan.recovery.source -cne $plan.patch.source -or $plan.patch.signer -cne $plan.recovery.signer){

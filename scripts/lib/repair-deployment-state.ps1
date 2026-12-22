@@ -76,6 +76,9 @@ function Assert-RepairDeploymentState {
       'userSid', 'sessionId', 'acceptancePassed', 'cleanupStatus', 'transcriptPath', 'outputRoot', 'updatedUtc')) {
     if ($field -notin $fields) { throw "Repair state is missing field: $field" }
   }
+  if ('withProviderRouting' -in $fields -and $State.withProviderRouting -isnot [bool]) {
+    throw 'Provider routing selection must be a boolean.'
+  }
   if ('keepArtifacts' -in $fields -and $State.keepArtifacts -isnot [bool]) {
     throw 'Repair artifact retention must be a boolean.'
   }

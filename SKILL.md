@@ -1,17 +1,21 @@
 ---
 name: codex-windows-fast-patch
-description: Diagnose and repair Windows Codex Desktop after Store updates. Use for Fast Mode, missing custom models, Power or Ultra, locale, Goal, plugins, Chrome, Computer Use (电脑操控、非手机远控), phone pairing, per-chat provider switching (会话供应商切换), missing history or cwd (统一会话), project or archive errors, missing inputSchema, MSIX repair and Fast Patch updates or cleanup.
+description: Repair Windows Codex Desktop after Store updates, including new or unlisted builds. Use for Fast Mode, custom models, Power or Ultra, locale, Goal, plugins, Chrome, browser_use, Computer Use (电脑操控、非手机远控), phone pairing, per-chat provider switching (会话供应商切换), history or cwd (统一会话), archive errors, missing inputSchema, MSIX repair and Fast Patch maintenance.
 ---
 
 # Codex Windows Fast Patch
 
-Use Windows PowerShell 5.1 on Windows x64 for package workflows. Keep diagnosis read-only until the request and evidence identify a repair. Work from the directory containing the SKILL.md you actually loaded.
+**Repair the requested features on the user's installed Windows x64 build.** The bundled profiles are tested examples and fast paths. When a script rejects a release, keep the installed files safe and **adapt the repair locally in the same task**. A maintainer release, PR or downgrade is never a prerequisite. For a diagnosis-only request, keep the work read-only.
+
+1. Track each requested outcome separately. For “修复非手机远控并安装切换供应商补丁” follow both [Computer Use](references/computer-use.md) and [provider switching](#session-provider-routing). An enumeration result cannot close either task.
+2. Check for an existing installer, then check the skill once. Keep progress brief. Continue immediately to evidence, repair and retest. If a command fails, check its parameter block and shell before blaming Desktop.
+3. Use the [workflow table](#choose-the-smallest-applicable-workflow). For any missing profile, changed asset, failed check, or a symptom that persists after a passing check, follow [local adaptation](#repair-a-new-or-changed-build) before concluding. Isolate only the unsafe write and keep working on independent requests.
 
 ## Self-Update Preflight
 
 1. **Resuming an interrupted installation?** Read its status, handoff and logs first. Leave its scripts pinned. Follow [resume and verification](references/post-update-verification.md) or [provider deployment](references/provider-workflows.md#session-provider-routing). Never start a second installer to finish acceptance.
 2. **Every new invocation, including first use and diagnosis**. Before running repair tools, tell the user in chat that you are checking the skill against GitHub main. If offline was requested, say so and add `-Offline` below. Assign `$SkillRoot` from the loaded path or the user's explicit `CODEX_WIN_FAST_PATCH_SKILL_ROOT`. If uncertain, identify the active copy before updating. Never select the first directory among multiple matches.
-3. Run the check. Report its result **in the chat progress stream**, even on a fresh clone or when nothing changed. Include installed and main short SHAs when known. Tool stdout alone may be hidden.
+3. Report the result **in one brief chat update**, even on a fresh clone or a clean match. Include installed and main short SHAs when known. Start the requested work immediately. Tool stdout alone may be hidden.
 
 ```powershell
 $update = Join-Path $SkillRoot 'scripts\update-skill-from-github.ps1'
@@ -36,17 +40,36 @@ git -C $SkillRoot diff $check.Before $check.Main
 
 After review run `& $update -SkillRoot $SkillRoot -ReviewedMain $check.Main`. Require `CleanMatch` and the reviewed commit. If main moved, review again. Never force a reset, replace edits, or update other copies implicitly.
 
+## Repair a new or changed build
+
+**On the first mismatch, read [the local adaptation procedure](references/local-adaptation.md) and do the work.** A clean, current skill may predate this Desktop build. A script refusing unknown bytes is a signal to inspect them. Do not wait for GitHub or send the user off to find an older package.
+
+- Check the registered package, staged versions, running executables, both archives when present, current logs and the failed feature. Reuse an existing tested fix when available. If the network is down, proceed with local evidence.
+- Run the comparison below on the registered source. Read the relevant original code, callers and [matching failure cases](references/restriction-debug-cases.md). Compare unchanged modules separately from moved names, changed behavior and previous patches. A passing check on one component says nothing about the others.
+- In a private copy or worktree, adapt the smallest relevant matcher, transform, dispatch and verifier. Prove the actual behavior on isolated originals, adverse inputs and the resulting candidate. Retry the public workflow with that copy. A new filename or digest alone is insufficient. Never guess a hash, silence an assertion, weaken a policy check, or edit the live package.
+- Continue through authorized repair, deployment and [feature-level acceptance](references/acceptance.md). If a specific action needs permission, finish independent preparation and ask only for that action. Leave a reproducible local fix and evidence even if publication is out of scope.
+
+Use the loaded directory as `$SkillRoot`. From a 64-bit PowerShell shell use the native Windows PowerShell 5.1 executable below for package scripts. PowerShell 7's `$PSHOME` points at a different installation.
+
+```powershell
+$win = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$ps51 = @('-NoProfile', '-ExecutionPolicy', 'RemoteSigned', '-File')
+$pkg = Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1
+$res = Join-Path $pkg.InstallLocation 'app\resources'
+node "$SkillRoot\scripts\inspect-desktop-compatibility.cjs" $res
+```
+
 ## Choose the smallest applicable workflow
 
-Read only the matching section or error case. Start with the first applicable check. A normal non-phone repair excludes phone login, pairing, provider policy, history migration, project rewrites and automation changes.
+Read each relevant procedure and follow every requested branch. Non-phone work excludes phone login and pairing. Keep routing, migration, project rewrites and automation changes opt-in. For Store regressions inspect both `app.Status` and `plugins` even when the summary has a single error.
 
 | User symptom or request | First check and procedure |
 | --- | --- |
-| Store update, lost patches, broad diagnosis | Run `& "$SkillRoot\scripts\codex-after-update.ps1"`. Read [status and next steps](references/post-update-verification.md). `app-check-needed` requires a disposable `-CheckApp` dry run before claiming app health. Direct invocation reports `skillUpdate` separately and leaves the running scripts in place. |
+| Store update, lost patches, broad diagnosis | Run `& $win @ps51 "$SkillRoot\scripts\codex-after-update.ps1" -CheckApp -Json -Offline` after preflight. Here `-Offline` skips a duplicate skill check. Read [status and next steps](references/post-update-verification.md). `app-check-needed` requires a disposable `-CheckApp` dry run before claiming app health. Direct invocation reports `skillUpdate` separately and leaves the running scripts in place. |
 | Fast UI or requests, missing models, Power slider, Ultra | Check the live model catalog, cache and configured provider. Use [model diagnostics](references/desktop-repair.md#model-experience) and [Desktop Fast replay](references/desktop-profiles.md#desktop-fast-replay). Preserve the selected model, reasoning and tiers. |
-| Chrome, browser_use, Computer Use, 任意应用, non-phone control or plugin cache | Start with `install-computer-use-local.ps1 -StrictVerifyOnly`. Follow [runtime checks](references/computer-use.md) and [plugin triage](references/desktop-repair.md#plugins-and-targeted-repairs). `-VerifyOnly` can write. Check package-backed runtimes before rebuilding caches. |
+| Chrome, browser_use, Computer Use, 任意应用, non-phone control or plugin cache | Run `& $win @ps51 "$SkillRoot\scripts\install-computer-use-local.ps1" -StrictVerifyOnly`. Check optional descriptors separately with `-VerifyAllBundledPluginsAvailable`. Follow [runtime checks](references/computer-use.md) and [plugin triage](references/desktop-repair.md#plugins-and-targeted-repairs). `-VerifyOnly` can write. Check package-backed runtimes before rebuilding caches. |
 | Language, Goal, marketplace, plugin visibility, shared trust or proxy | Use [Desktop repair](references/desktop-repair.md). Preserve optional plugin choices. Check the [specific error](references/restriction-debug-cases.md) before changing code or repacking, including proxy inheritance and browser session failures. |
-| Follow the default provider, pin one chat, side chat, systemError or modelNotFound | Use [session provider routing](#session-provider-routing) and [troubleshooting](references/provider-routing-troubleshooting.md). |
+| 切换供应商补丁, follow the default provider, pin one chat, side chat, systemError or modelNotFound | Use [session provider routing](#session-provider-routing) and [troubleshooting](references/provider-routing-troubleshooting.md). |
 | Conversations missing after switching providers, 统一会话, missing working directory | Use [provider history sync](#provider-history-sync). |
 | Lost project assignments or archive errors | Inspect [project and archive state](references/project-archive-state.md) before any recovery. |
 | Phone pairing, QR, remote setup, phone turn reaches wrong endpoint | Only on explicit request use [phone repair](references/phone-repair.md) and [phone diagnostics](references/remote-control-debug-cases.md). Check installed native version first. |
@@ -57,7 +80,7 @@ Read only the matching section or error case. Start with the first applicable ch
 
 ### Session Provider Routing
 
-Start with `scripts/start-provider-routing-repair.ps1` without `-Install`. Check the [supported inputs and installer](references/provider-workflows.md#session-provider-routing). The published provider profile requires x64 26.1215.5372. Full and model-only support for 26.1215.8310 does not extend that profile. Explain that a provider change can send previous context to another destination. Preserve settings and unrelated chats.
+Read [provider workflows](references/provider-workflows.md#session-provider-routing). Preview with `& $win @ps51 "$SkillRoot\scripts\start-provider-routing-repair.ps1"`. For an unlisted build inspect all six modules and the tab strip, then adapt and rerun. If the user requested routing **and** evidence calls for a full non-phone repair, use [one combined preview and recoverable installation](references/local-adaptation.md#combined-repair). Preserve settings, policy, history and unrelated chats. Explain that subsequent turns may send earlier context to another provider.
 
 ### Provider History Sync
 
@@ -67,7 +90,7 @@ Read [offline history recovery](references/provider-workflows.md#provider-histor
 
 - Use the Desktop home `$env:USERPROFILE\.codex`. Check process, user and machine overrides. Never set global `CODEX_HOME` or migrate state to an isolated CLI home. Keep credentials, private histories and signing material local.
 - Follow [backup and deployment](references/deployment-and-cleanup.md) first. Back up existing config.toml before any potential rewrite. Stop if backup fails. Snapshot affected state. Do not edit WindowsApps in place.
-- Compare current-user, staged and running packages. Require the correct [build and complete hashes](references/desktop-profiles.md), a successful dry run and a supported repair path. Stop on ambiguous, mixed or unknown layouts. Search [legacy cases](references/legacy-desktop-targets.md) by exact build if needed.
+- Compare current-user, staged and running packages. Require the correct [build and complete hashes](references/desktop-profiles.md), a successful dry run and evidence for the chosen repair, including locally developed fixes. Keep ambiguous or mixed input out of deployment. Resolve the difference in a private copy using [local adaptation](#repair-a-new-or-changed-build). Search [legacy cases](references/legacy-desktop-targets.md) by exact build if needed.
 - Before a disruptive install, explain the closure and get authorization. Save a handoff and a verified signed recovery package. Use an independent installer outside the Desktop process tree with normal UAC and the intended user and session. For a full non-phone repair use `scripts/start-model-experience-repair.ps1`. Update in place. Tell the user to reopen the original chat and continue.
 - Check cleanup separately. Accepted full and provider runs normally remove their own build and signed pair. `-KeepArtifacts` retains them. Only use provider `-Install -RemoveRunBackup` with explicit permission to discard this run's state snapshot after success. Keep failures, rollbacks, logs and unverified runs. Never sweep unrelated data.
 
@@ -77,6 +100,7 @@ Use the [feature checks](references/acceptance.md) for the requested scope. Repo
 
 - Separate preparation, installation, runtime checks, visible UI and live requests. Verify Fast wire `service_tier=priority` and supported Desktop replay separately. Neither measures upstream speed.
 - Use background checks by default. Window enumeration verifies transport only. Native capture or input needs explicit authorization for that target and action. Stop on interruption. Test each requested browser separately through its trusted channel.
+- Report Windows enumeration, authorized capture and input, in-app navigation, external Chrome discovery/navigation, and provider menu/switching individually where requested. If Chrome is missing, examine the active broker, extension, native host and actual network path. Resolve the failing layer. Never declare a full repair from a window count, host registration, or the skill version.
 - If the installer failed, diagnose it. If it succeeded but cleanup or acceptance is pending, finish that step without reinstalling.
 
 ## Maintaining the skill

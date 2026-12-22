@@ -10,6 +10,8 @@ does not launch an installer or modify plugin/config state without repair
 switches. Optional reports are explicit new files and contain model names,
 capabilities and local checkpoint paths, never auth/config contents.
 
+The diagnostic accepts `-Json` and already produces JSON by default. Read `issues`, `plugins.reason`, `plugins.coreExitCode` and `app.Status` together. On a failing all-descriptor check the separate core-only verification can still pass. If the catalog fails the script still checks the runtime. The package check needs a valid catalog. For an unrecognized layout use [local adaptation](local-adaptation.md) and repeat the preview without waiting for an upstream release.
+
 The inventory and Desktop Fast replay probes test Node before starting the
 registered CLI. They prefer an extracted runtime, or a working Node on PATH
 when the runtime lives under WindowsApps. If PATH lacks a working Node, the
@@ -31,10 +33,10 @@ copies must always match the source, including the presence of `webview.asar`.
 | `installer-busy-or-unknown` | Wait or resolve the existing transaction; no new repair is dispatched. |
 | `resume-verification` | `-RepairApp` invokes the exact existing finalizer, not a second deployment. |
 | `model-probe-failed` | Resolve catalog/CLI failure; do not substitute old default models. |
-| `plugin-repair-needed` | Use `-RepairPlugins`; repair is followed by a separate strict pass. |
+| `plugin-repair-needed` | Identify the failing layer. Use `-RepairPlugins` for local drift and verify again. A missing package descriptor can require a separate Desktop repair. |
 | `app-check-needed` | No accepted current-package checkpoint; run `-CheckApp`. |
 | `app-repair-needed` | The complete dry run found known missing patches. `-RepairApp` can dispatch the recoverable installer. |
-| `unsupported-app-layout` | Missing, duplicate or unknown patch results, a failed dry run, or unsupported Ultra filtering. Inspect the new shipped layout before repair. |
+| `unsupported-app-layout` | Missing, duplicate or unknown patch results, a failed dry run, or unsupported Ultra filtering. Compare with the nearest working example and [implement the local fix](local-adaptation.md). |
 | `verified-contracts` | Current accepted checkpoint plus live checks, or a passing full static check plus live checks. This does not establish visible menus, screenshots/input or upstream speed. |
 | `awaiting-installation-and-acceptance` | Installer dispatched; deployment and acceptance are still outstanding. |
 

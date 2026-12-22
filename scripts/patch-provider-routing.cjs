@@ -217,13 +217,38 @@ function classify(plan) {
     'stale-current/stale-current/stale-current/stale-current/stale-current/stale-current': 'stale-current'
   })[state] ?? null;
 }
-function patch(app, destination) {
+// The tab strip shares a chunk with the model picker. A reviewed, reversible
+// model edit is compatible. Missing, ambiguous or mixed chunks are not.
+function routingLayout(app) {
+  const desktop = require('./patch-desktop-261029.cjs');
+  const webview = path.join(path.dirname(fs.realpathSync(app)), 'webview.asar');
+  const fd = fs.openSync(webview, 'r');
+  try {
+    const {files} = readHeader(fd);
+    const candidates = desktop.layouts()
+      .map(l => ({version: l.version, model: l.files.find(p => p.edits.some(e => e.kind === 'custom-models'))}))
+      .filter(p => files.has(p.model.file));
+    assert.equal(candidates.length, 1, 'Review the tab strip using inspect-desktop-compatibility.cjs');
+    const [{version, model}] = candidates;
+    assert(desktop.routingLayouts.some(r => r.version === version), 'Check the routing modules and tab strip for this layout');
+    desktop.restore(readEntry(webview, model.file).toString('utf8'), model);
+    return {profile: version, tabs: model.file};
+  } finally { fs.closeSync(fd); }
+}
+
+function inspect(app) {
   assert.equal(path.basename(app), 'app.asar');
   const root = path.dirname(fs.realpathSync(app));
   const plan = profiles.map(p => ({ ...p, ...transform(p, readEntry(path.join(root, p.archive), p.file)) }));
   const from = classify(plan);
   assert(from, 'Mixed patched and unpatched modules');
-  if (from === 'current') return { status: 'already-patched' };
+  return {...routingLayout(app), from, plan, root};
+}
+
+function patch(app, destination, expected) {
+  const {root, profile, from, plan} = inspect(app);
+  if (expected) assert.equal(profile, expected, 'Package build differs from reviewed routing assets');
+  if (from === 'current') return { status: 'already-patched', profile, from };
   fs.mkdirSync(destination, { recursive: true });
   const outputDir = fs.realpathSync(destination);
   assert.notEqual(outputDir.toLowerCase(), root.toLowerCase(), 'Use a separate work directory');
@@ -242,8 +267,16 @@ function patch(app, destination) {
     for (const [file, expected] of updates) assert(readEntry(output, file).equals(expected), 'ASAR readback failed');
     archives.push({ archive, files: result.files, changed: result.changed });
   }
-  return { status: 'patched', profile: '26.1215.5372.0', from, archives };
+  const readback = inspect(path.join(outputDir, 'app.asar'));
+  assert(readback.profile === profile && readback.from === 'current', 'Incomplete provider candidate');
+  return { status: 'patched', profile, from, archives };
 }
 
-module.exports = { profiles, transform, classify, readEntry, patch };
-if (require.main === module) console.log(JSON.stringify(patch(...process.argv.slice(2))));
+module.exports = { profiles, transform, classify, readEntry, inspect, routingLayout, patch };
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  if (args[0] === '--inspect') {
+    const {profile, tabs, from, plan} = inspect(args[1]);
+    console.log(JSON.stringify({profile, tabs, from, modules: plan.length}));
+  } else console.log(JSON.stringify(patch(...args)));
+}

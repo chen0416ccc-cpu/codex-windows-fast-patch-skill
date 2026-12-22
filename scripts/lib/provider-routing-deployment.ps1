@@ -15,23 +15,17 @@ function New-ProviderRunDirectory([string]$Path) {
   Set-Acl -LiteralPath $Path -AclObject $acl
   if(!(Get-Acl -LiteralPath $Path).AreAccessRulesProtected){throw 'Cannot protect the private run directory'}
 }
-function New-ProviderRoutingPlan {
-  param([string]$Run,[string]$Expected,[switch]$KeepArtifacts,[switch]$RemoveRunBackup)
-  if ($KeepArtifacts -and $RemoveRunBackup) { throw 'Conflicting provider artifact policy.' }
-  $scripts=Split-Path -Parent $PSScriptRoot
-  $ps=Join-Path $PSHOME 'powershell.exe'
+function New-ProviderStateSnapshot {
+  param([Parameter(Mandatory=$true)][string]$Run, [string]$Desktop=(Join-Path $env:USERPROFILE '.codex'))
   if(!(Get-Acl -LiteralPath $Run).AreAccessRulesProtected){throw 'Run directory must be private'}
-  $patch=Get-Content -LiteralPath "$Run\patch.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-  $recovery=Get-Content -LiteralPath "$Run\recovery.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-  if($patch.source -cne $Expected -or $recovery.source -cne $Expected -or $patch.signer -cne $recovery.signer){throw 'Inconsistent build inputs'}
-  $desktop=Join-Path $env:USERPROFILE '.codex'
+  $scripts=Split-Path -Parent $PSScriptRoot
+  $ps=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   if(Test-Path -LiteralPath "$Run\backup"){throw 'This run already has a backup'}
-  & $ps -NoProfile -ExecutionPolicy RemoteSigned -File "$scripts\manage-codex-backups.ps1" -Action Backup -BackupRoot "$Run\backup" *> "$Run\backup.log"
+  & $ps -NoProfile -ExecutionPolicy RemoteSigned -File "$scripts\manage-codex-backups.ps1" -Action Backup -CodexHome $Desktop -BackupRoot "$Run\backup" *> "$Run\backup.log"
   if($LASTEXITCODE -ne 0){throw "State backup failed. Check $Run\backup.log"}
   $folders=@(Get-ChildItem -LiteralPath "$Run\backup" -Directory)
   if($folders.Count -ne 1){throw 'Missing or ambiguous backup'}
   $backup=$folders[0].FullName
-  Set-ProviderArtifactMarker $backup $Run
   foreach($name in @('.codex-global-state.json','session_index.jsonl')){
     if(Test-Path -LiteralPath "$desktop\$name" -PathType Leaf){Copy-Item -LiteralPath "$desktop\$name" -Destination $backup}
   }
@@ -60,6 +54,19 @@ for name in ('state_5.sqlite', 'cwfp-provider-routing-v1.sqlite'):
     }
   }
   if($snapshots['config.toml'] -and (Get-FileHash -LiteralPath "$desktop\config.toml").Hash -cne $snapshots['config.toml']){throw 'Configuration changed while backing up'}
+  return [pscustomobject]@{path=$backup;hashes=$snapshots}
+}
+function New-ProviderRoutingPlan {
+  param([string]$Run,[string]$Expected,[switch]$KeepArtifacts,[switch]$RemoveRunBackup)
+  if ($KeepArtifacts -and $RemoveRunBackup) { throw 'Conflicting provider artifact policy.' }
+  if(!(Get-Acl -LiteralPath $Run).AreAccessRulesProtected){throw 'Run directory must be private'}
+  $patch=Get-Content -LiteralPath "$Run\patch.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+  $recovery=Get-Content -LiteralPath "$Run\recovery.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+  if($patch.source -cne $Expected -or $recovery.source -cne $Expected -or $patch.signer -cne $recovery.signer){throw 'Inconsistent build inputs'}
+  $snapshot=New-ProviderStateSnapshot -Run $Run
+  $backup=$snapshot.path
+  $snapshots=$snapshot.hashes
+  Set-ProviderArtifactMarker $backup $Run
   $id=[guid]::NewGuid().ToString('N')
   $dir=Join-Path $Run $id
   $null=New-Item -ItemType Directory -Path $dir

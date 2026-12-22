@@ -87,6 +87,13 @@ Assert ($launcherText.Contains('CODEX_HOME')) 'launcher rejects isolated CLI hom
 Assert ($launcherText.Contains('ExpectedPackageFullName')) 'launcher binds source package identity'
 Assert (-not $launcherText.Contains('Register-ScheduledTask')) 'launcher does not bypass UAC through Task Scheduler'
 Assert ($launcherText.Contains('ShouldProcess')) 'launcher supports non-mutating WhatIf verification'
+foreach ($scopeScript in @($runnerText,$patcherText)) {
+  Assert ($scopeScript.Contains("if (`$WithProviderRouting) { `$packageShortId += '_combined' }")) 'combined and default builds stay separate'
+}
+Assert ($launcherText.Contains('-WithProviderRouting:([bool]$payload.WithProviderRouting)')) 'optional provider choice reaches elevated worker'
+Assert ($runnerText.Contains('WithProviderRouting = [bool]$WithProviderRouting')) 'combined worker passes routing scope'
+Assert ($runnerText.Contains('Assert-DesktopProviderRouting -Package $package -Asar $stagedAsar')) 'staged routing checked'
+Assert ($runnerText.Contains('Assert-DesktopProviderRouting -Package $Package }')) 'installed routing checked'
 Assert ($launcherText.Contains('ResumePreparedBuild')) 'launcher exposes guarded prepared-build resume'
 Assert ($launcherText.Contains('PreparedOutputRoot')) 'launcher binds the prepared output root'
 Assert ($launcherText.Contains('PreparedTranscriptPath')) 'launcher binds the prepared transcript'

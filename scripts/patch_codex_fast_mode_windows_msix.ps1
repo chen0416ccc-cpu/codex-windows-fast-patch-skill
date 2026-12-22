@@ -27,6 +27,7 @@ param(
   [Alias('OnlyCustomModels')]
   [switch]$OnlyModelExperience,
   [switch]$DryRun,
+  [switch]$WithProviderRouting,
   [switch]$OnlyProviderRouting
 )
 
@@ -55,6 +56,12 @@ function Fail {
 }
 
 function Assert-ComputerUseSurfaceOptions {
+  if ($WithProviderRouting -and ($OnlyProviderRouting -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or
+      $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or $OnlyComputerUseSurfaceAndProxyEnv -or
+      $OnlyProjectArchiveState -or $OnlyThreadAutomations -or $PatchThreadAutomations -or $AddLocalPluginMarketplace -or
+      $PatchWindows10ScreenshotHelper -or $PatchWindowsStoreUpdateFallback -or $Install -or !$VerifyFastModeRequest)) {
+    Fail 'WithProviderRouting requires a full preview or recoverable build with VerifyFastModeRequest'
+  }
   if ($OnlyProviderRouting -and
       ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
        $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyProjectArchiveState -or $OnlyThreadAutomations -or
@@ -2841,7 +2848,7 @@ function Invoke-PatchAppAsar {
   $nodePath = (Get-RequiredCommand 'node').Source
 
   if ($OnlyProviderRouting) {
-    $report = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-provider-routing.cjs') @($asarPath, $WorkDir)
+    $report = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-provider-routing.cjs') @($asarPath, $WorkDir, $routingProfile)
     Write-Log "Provider routing patch result: $report"
     $status = ($report | ConvertFrom-Json).status
     if ($status -eq 'already-patched') { return $false }
@@ -2862,17 +2869,17 @@ function Invoke-PatchAppAsar {
   }
   Write-Log 'extracting app.asar'
   Invoke-NpxAsar 'extract' $asarPath $extractDir
+  $pinned = $null
   $webviewAsarPath = Join-Path $WorkAppPath 'resources\webview.asar'
+  if ($WithProviderRouting -and !(Test-Path -LiteralPath $webviewAsarPath -PathType Leaf)) { Fail 'Combined routing needs a verified split layout' }
   if ($splitProxy) {
     Write-Log "Pinned split proxy profile $($splitProxy.Version); preserving webview.asar verbatim"
   } elseif (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) {
     $splitExtract = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('extract', $webviewAsarPath, $extractDir)
     Write-Log "Split webview ASAR extraction: $splitExtract"
-    $splitModelAsset = @('400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js', '749749.f56c6e8c76.js', '749749.7171ffa93a.js') |
-      Where-Object { Test-Path -LiteralPath (Join-Path $extractDir ('webview\assets\async\' + $_)) -PathType Leaf }
-    if (@($splitModelAsset).Count -ne 1) {
-      Fail 'Unsupported split webview ASAR layout'
-    }
+    $pinned = (Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-desktop-261029.cjs') @('--identify', $extractDir)) | ConvertFrom-Json
+    if (!$pinned.split) { Fail 'Unsupported split webview ASAR layout. Run inspect-desktop-compatibility.cjs on the source archives.' }
+    if ($WithProviderRouting -and (!$pinned.replay -or $pinned.version -cne $routingProfile)) { Fail 'Desktop layout and registered routing build differ' }
     if ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyComputerUseSurfaceAndProxyEnv) {
       Fail 'This targeted mode is not validated for split webview ASAR; use the complete pinned desktop mode'
     }
@@ -2983,10 +2990,10 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernModelAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js', '749749.f56c6e8c76.js', '749749.7171ffa93a.js') |
-    ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-  if (($OnlyModelExperience -or $OnlyBundledMarketplaceCopy) -and $modernModelAsset) {
+  if (!$pinned) {
+    $pinned = (Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-desktop-261029.cjs') @('--identify', $extractDir)) | ConvertFrom-Json
+  }
+  if (($OnlyModelExperience -or $OnlyBundledMarketplaceCopy) -and $pinned.version) {
     $modernScopeName = if ($OnlyModelExperience) { 'Model Experience' } else { 'bundled marketplace copy' }
     $modernScopeFlag = if ($OnlyModelExperience) { '--model-experience' } else { '--bundled-marketplace' }
     $modelsPath = Join-Path $WorkDir 'custom-models.json'
@@ -2995,9 +3002,9 @@ function Invoke-PatchAppAsar {
       @($extractDir, (Join-Path $WorkDir 'desktop-originals'), $modelsPath, $modernScopeFlag)
     Write-Log "$modernScopeName pinned desktop patch result: $modernResult"
     $modernReport = $modernResult | ConvertFrom-Json
-    if ($OnlyModelExperience -and $modernReport.version -in @('26.1212.4238.0','26.1215.4371.0','26.1215.5372.0','26.1215.8310.0')) {
-      $replayScript = "verify-desktop-fast-$(([version]$modernReport.version).Build).cjs"
-      $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot $replayScript) @($extractDir)
+    if ($OnlyModelExperience -and $pinned.replay) {
+      if ($modernReport.version -cne $pinned.version) { Fail 'Identified and patched Desktop profiles differ' }
+      $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'verify-desktop-fast.cjs') @($modernReport.version, $extractDir)
       Write-Log "Desktop Fast fixture replay: $replay"
     }
     if ($OnlyModelExperience) { Write-Log 'Model Experience Power slider result: already-open-native' }
@@ -3241,19 +3248,16 @@ function Invoke-PatchAppAsar {
     return $true
   }
 
-  $modernAsset = @('24191.589dcc9878.js', '24191.dc3ed2d869.js', '182735.e33af7cdca.js', '182735.bb2cb0d2af.js', '182735.7f13786b92.js', '739301.37a39f26d6.js', '400187.de32c73eb7.js', '400187.2ef54b8a93.js', '710843.f4148803f3.js', '448563.6989a96064.js', '448563.52dbe3f1e8.js', '785732.4ce485c45f.js', '785732.dc176e03e0.js', '785732.d12e4064ba.js', '749749.8be22a1a20.js', '749749.fcffb33be0.js', '749749.f56c6e8c76.js', '749749.7171ffa93a.js') |
-    ForEach-Object { Join-Path $extractDir "webview\assets\async\$_" } |
-    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-  if ($modernAsset) {
+  if ($pinned.version) {
     if ($PatchWindowsStoreUpdateFallback) { Fail 'Windows Store update fallback is not validated for this pinned desktop layout' }
     $modelsPath = Join-Path $WorkDir 'custom-models.json'
     [IO.File]::WriteAllText($modelsPath, (ConvertTo-Json -InputObject @($CustomModels) -Compress), [Text.UTF8Encoding]::new($false))
     $modernResult = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-desktop-261029.cjs') @($extractDir, (Join-Path $WorkDir 'desktop-originals'), $modelsPath)
     Write-Log "Pinned desktop patch result: $modernResult"
     $modernReport = $modernResult | ConvertFrom-Json
-    if ($modernReport.version -in @('26.1212.4238.0','26.1215.4371.0','26.1215.5372.0','26.1215.8310.0')) {
-      $replayScript = "verify-desktop-fast-$(([version]$modernReport.version).Build).cjs"
-      $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot $replayScript) @($extractDir)
+    if ($pinned.replay) {
+      if ($modernReport.version -cne $pinned.version) { Fail 'Identified and patched Desktop profiles differ' }
+      $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'verify-desktop-fast.cjs') @($modernReport.version, $extractDir)
       Write-Log "Desktop Fast fixture replay: $replay"
     }
     $modernFeatures = [ordered]@{
@@ -3277,7 +3281,9 @@ function Invoke-PatchAppAsar {
       & $nodePath --check (Join-Path $extractDir $asset.file)
       if ($LASTEXITCODE -ne 0) { Fail "Pinned desktop asset syntax failed: $($asset.file)" }
     }
-    if ($DryRun) {
+    # A combined preview must exercise the second transform on the actual
+    # repacked Desktop candidate, not on a separate copy of the stock archives.
+    if ($DryRun -and !$WithProviderRouting) {
       Write-Log "dry run: complete pinned $($modernReport.version) desktop layout validated"
       return $false
     }
@@ -4038,8 +4044,15 @@ Assert-ComputerUseSurfaceOptions
 $OutputRoot = Resolve-OutputRoot -Candidate $OutputRoot -WasExplicit $OutputRootWasExplicit
 $sourceApp = Find-CodexAppPath
 $sourcePackageRoot = Get-PackageRoot $sourceApp
+if ($OnlyProviderRouting -or $WithProviderRouting) {
+  [xml]$sourceManifest = Get-Content -LiteralPath (Join-Path $sourcePackageRoot 'AppxManifest.xml') -Raw
+  $identity = $sourceManifest.Package.Identity
+  if ($identity.Name -cne 'OpenAI.Codex' -or $identity.ProcessorArchitecture -ine 'x64') { Fail 'Unexpected routing package identity' }
+  $routingProfile = ([version]$identity.Version).ToString(3) + '.0'
+}
 $packageShortId = Get-PackageShortId $sourcePackageRoot
 if ($OnlyProviderRouting) { $packageShortId += '-routing' }
+if ($WithProviderRouting) { $packageShortId += '_combined' }
 $workRoot = Join-Path $OutputRoot $packageShortId
 $workPackageRoot = Join-Path $workRoot 'package'
 $workApp = Join-Path $workPackageRoot 'app'
@@ -4092,6 +4105,30 @@ try {
 
   $patched = Invoke-PatchAppAsar $workApp $sourceApp $tempWork
   $asar = Join-Path $workApp 'resources\app.asar'
+  if ($WithProviderRouting) {
+    $routingOutput = Join-Path $tempWork 'routing'
+    $nodePath = (Get-RequiredCommand 'node').Source
+    $routingScript = Join-Path $PSScriptRoot 'patch-provider-routing.cjs'
+    $raw = Invoke-NodePatcher $nodePath $routingScript @($asar, $routingOutput, $routingProfile)
+    $result = $raw | ConvertFrom-Json
+    Write-Log "Provider routing patch result: $raw"
+    if ($result.profile -cne $routingProfile) { Fail 'Routing candidate version changed' }
+    if ($result.status -ceq 'patched' -and @($result.archives).Count -eq 2) {
+      foreach ($name in @('app.asar','webview.asar')) {
+        Copy-Item -LiteralPath (Join-Path $routingOutput $name) -Destination (Join-Path $workApp "resources\$name") -Force
+      }
+    } elseif ($result.status -cne 'already-patched') { Fail 'Incomplete routing output' }
+    $readback = (Invoke-NodePatcher $nodePath $routingScript @('--inspect', $asar)) | ConvertFrom-Json
+    if ($readback.from -cne 'current' -or $readback.profile -cne $routingProfile -or $readback.modules -ne 6) { Fail 'Combined routing readback failed' }
+    $webview = Join-Path $workApp 'resources\webview.asar'
+    $replay = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'verify-desktop-fast.cjs') @($routingProfile, $webview)
+    Write-Log "Combined Desktop Fast replay: $replay"
+    if ($DryRun) {
+      Update-ElectronAsarIntegrity $workApp
+      Assert-AsarIntegrityConsistent -ExePath (Join-Path $workApp 'ChatGPT.exe') -AppRoot $workApp
+      Write-Log 'Combined preview checked the integrity host and both candidate archives. No install.'
+    }
+  }
   if ($DryRun) {
     # Surface integrity-host detection during a dry run so an unrecognized table format is
     # reported before anyone repacks a package that cannot start.

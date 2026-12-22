@@ -94,7 +94,7 @@ function Resolve-DesktopProbeNode {
 # Windows can disallow child-process execution directly from WindowsApps.
 # Run only the exact package bytes, never a different CLI found on PATH.
 function Invoke-DesktopModelProbe {
-  param([string]$NodePath, [string]$Probe, [string]$CliPath, [string]$WebviewPath)
+  param([string]$NodePath, [string]$Probe, [string]$CliPath, [string]$WebviewPath, [string[]]$ProbeArgs = @())
   $copy = $null
   try {
     if ($CliPath -match '(?i)[\\/]WindowsApps[\\/]') {
@@ -107,7 +107,7 @@ function Invoke-DesktopModelProbe {
       $CliPath = $copy
     }
     if ($WebviewPath) {
-      & $NodePath $Probe $WebviewPath --cli $CliPath
+      & $NodePath $Probe @ProbeArgs $WebviewPath --cli $CliPath
     } else {
       & $NodePath $Probe $CliPath
     }
@@ -116,21 +116,42 @@ function Invoke-DesktopModelProbe {
   }
 }
 
+function Get-DesktopFastReplayRequests {
+  param([version]$Version)
+  $build = $Version.ToString(3)
+  if ($build -ceq '26.1212.4238') { return 4 }
+  if ($build -in @('26.1215.4371','26.1215.5372')) { return 7 }
+  $table = Join-Path (Split-Path -Parent $PSScriptRoot) 'desktop-2612155372-model-variants.json'
+  $variants = Get-Content -LiteralPath $table -Raw -Encoding UTF8 | ConvertFrom-Json
+  if (($build + '.0') -in @($variants.version)) { return 7 }
+  return 0
+}
+
+function Assert-DesktopProviderRouting {
+  param([Parameter(Mandatory=$true)]$Package, [string]$Asar)
+  $runtime = Get-RegisteredDesktopRuntimePaths $Package
+  if (!$Asar) { $Asar = Join-Path $runtime.Resources 'app.asar' }
+  $node = Resolve-DesktopProbeNode -PackageNode $runtime.Node
+  $patcher = Join-Path (Split-Path -Parent $PSScriptRoot) 'patch-provider-routing.cjs'
+  $raw = & $node $patcher --inspect $Asar
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read back the requested provider routing modules.' }
+  $result = $raw | ConvertFrom-Json
+  if ($result.from -cne 'current' -or $result.modules -ne 6 -or
+      $result.profile -cne (([version]$Package.Version).ToString(3) + '.0')) {
+    throw 'Provider routing is incomplete or differs from the current build.'
+  }
+}
+
 function Test-DesktopFastReplay {
   param([Parameter(Mandatory=$true)]$Package, [string]$WebviewPath)
-  $build = ([version]$Package.Version).ToString(3)
-  switch ($build) {
-    '26.1212.4238' { $scriptName = 'verify-desktop-fast-4238.cjs'; $expected = 4 }
-    '26.1215.4371' { $scriptName = 'verify-desktop-fast-4371.cjs'; $expected = 7 }
-    '26.1215.5372' { $scriptName = 'verify-desktop-fast-5372.cjs'; $expected = 7 }
-    '26.1215.8310' { $scriptName = 'verify-desktop-fast-8310.cjs'; $expected = 7 }
-    default { throw 'Unsupported Desktop Fast replay version.' }
-  }
+  $expected = Get-DesktopFastReplayRequests $Package.Version
+  if (!$expected) { throw 'Unsupported Desktop Fast replay version.' }
+  $profile = ([version]$Package.Version).ToString(3) + '.0'
   $cli = Get-RegisteredCodexModelCli $Package
   if (-not $WebviewPath) { $WebviewPath = Join-Path (Split-Path -Parent $cli) 'webview.asar' }
-  $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) $scriptName
+  $scriptPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'verify-desktop-fast.cjs'
   $node = Resolve-DesktopProbeNode -PackageNode (Get-RegisteredDesktopRuntimePaths $Package).Node
-  $output = Invoke-DesktopModelProbe -NodePath $node -Probe $scriptPath -CliPath $cli -WebviewPath $WebviewPath
+  $output = Invoke-DesktopModelProbe -NodePath $node -Probe $scriptPath -CliPath $cli -WebviewPath $WebviewPath -ProbeArgs @($profile)
   if ($LASTEXITCODE -ne 0) { throw 'Desktop Fast replay failed; model/list and CLI wire evidence alone are insufficient.' }
   $result = ($output -join '') | ConvertFrom-Json -ErrorAction Stop
   $hasConfiguredPriority = $null -ne $result.PSObject.Properties['configuredSupportsPriority']

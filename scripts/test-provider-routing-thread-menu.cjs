@@ -15,7 +15,7 @@ function sideSurfaces(archive, mod, scope, summary) {
     assert.equal(require('node:crypto').createHash('sha256').update(body).digest('hex'), digest);
     return body;
   };
-  const tabs = read('749749.f56c6e8c76.js');
+  const tabs = read(path.basename(require('./patch-provider-routing.cjs').routingLayout(archive).tabs));
   const pins = read('542412.b1f606efa5.js');
   assert(pins.includes('h6=n("zwGh")') && tabs.includes('zwGh:(function(e,t,n){n.d(t,{w:()=>O,B:()=>S})'));
   assert(summary.includes('r6=n("hy81")'));

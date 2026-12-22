@@ -34,8 +34,13 @@ if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne $pkg.Publishe
 Assert-AsarIntegrityConsistent -ExePath "$layout\app\ChatGPT.exe" -AppRoot "$layout\app"
 if($mode -eq 'patch'){
   $checker=Join-Path (Split-Path -Parent $PSScriptRoot) 'patch-provider-routing.cjs'
-  $test=& node $checker "$layout\app\resources\app.asar" "$staging\verify"
-  if($LASTEXITCODE -ne 0 -or ($test | ConvertFrom-Json).status -cne 'already-patched'){throw 'Target routing profile did not pass'}
+  foreach($target in @($original,$layout)){
+    $test=& node $checker --inspect "$target\app\resources\app.asar"
+    if($LASTEXITCODE -ne 0){throw 'Routing profile inspection failed'}
+    $inspection=$test | ConvertFrom-Json
+    $expectedFrom=if($target -ceq $original){$from}else{'current'}
+    if($inspection.profile -cne ($v.ToString(3)+'.0') -or $inspection.from -cne $expectedFrom -or $inspection.modules -ne 6){throw 'Routing profile or source changed'}
+  }
 }
 $payload=Test-MsixPayload -Path $file
 $zip=[IO.Compression.ZipFile]::OpenRead($file)
@@ -55,5 +60,5 @@ try{
   $hashes[$part]=$packed
  }
 } finally {$zip.Dispose(); $sha.Dispose()}
-[ordered]@{path=$file;source=$expected;version=$wanted;files=$payload.Files;blocks=$payload.Blocks;sha256=(Get-FileHash -LiteralPath $file).Hash;hashes=$hashes;signer=$sig.SignerCertificate.Thumbprint} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$deploy\$mode.json" -Encoding UTF8
+[ordered]@{path=$file;source=$expected;profile=($v.ToString(3)+'.0');version=$wanted;files=$payload.Files;blocks=$payload.Blocks;sha256=(Get-FileHash -LiteralPath $file).Hash;hashes=$hashes;signer=$sig.SignerCertificate.Thumbprint} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$deploy\$mode.json" -Encoding UTF8
 Write-Host "Validated $mode version $wanted, signature=$($sig.Status) files=$($payload.Files) blocks=$($payload.Blocks) content=ok"

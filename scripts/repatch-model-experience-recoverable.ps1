@@ -8,6 +8,7 @@ param(
   [switch]$ResumePreparedBuild,
   [string]$PreparedTranscriptPath,
   [string[]]$CustomModels = @('gpt-6-astra', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'),
+  [switch]$WithProviderRouting,
   [switch]$KeepArtifacts,
   [string]$DataRoot
 )
@@ -673,7 +674,8 @@ function Start-AndValidateCodex {
   $process = Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -StableSeconds 4
   Write-Log "Codex process start verified: pid=$($process.Id) version=$($Package.Version) aumid=$appUserModelId"
   if ([version]$Package.Version -eq $PatchedVersion) {
-    if ([string]$Package.Version -match '^26\.(1212\.4238|1215\.(?:4371|5372|8310))\.\d+$') {
+    if ($WithProviderRouting) { Assert-DesktopProviderRouting -Package $Package }
+    if (Get-DesktopFastReplayRequests $Package.Version) {
       $fast = Test-DesktopFastReplay -Package $Package
       Write-Log "Installed Desktop Fast replay: replayModel=$($fast.model) configured=$($fast.configuredModel) configuredTiers=$(@($fast.configuredServiceTiers) -join ',') configuredSupportsPriority=$($fast.configuredSupportsPriority) configuredExplicitFast=$($fast.desktopFast.configuredExplicitFast) ui=6 requests=$($fast.desktopFast.requests) explicitFast=priority"
     } else {
@@ -742,6 +744,7 @@ try {
   $script:RepairDeploymentState = New-RepairDeploymentState -SourcePackage $package -InstallerProcess (Get-Process -Id $PID) `
     -UserSid $identitySid -SessionId $sessionId -OutputRoot $resolvedOutputRoot -TranscriptPath $transcriptFullPath
   $script:RepairDeploymentState['keepArtifacts'] = [bool]$KeepArtifacts
+  $script:RepairDeploymentState['withProviderRouting'] = [bool]$WithProviderRouting
   Save-RepairCheckpoint
   Write-Log "deployment state: $script:RepairStatePath"
 
@@ -772,6 +775,7 @@ try {
     # The recovery package is built after patching; keep makeappx and signtool available.
     CleanupWindowsSdkAfterInstall = $false
     VerifyFastModeRequest = $true
+    WithProviderRouting = [bool]$WithProviderRouting
     OutputRoot = $patchOutput
     AsarWorkRoot = $tempRoot
     CustomModels = $CustomModels
@@ -802,12 +806,16 @@ try {
       throw "Full non-phone patch report is missing a result for: $feature"
     }
   }
+  if ([bool]($patchText -match 'Provider routing patch result:') -ne [bool]$WithProviderRouting) {
+    throw 'The prepared package routing scope differs from the current repair request.'
+  }
   $trustedPathsResult = Get-NodeReplTrustedPathsPatchResult $patchText
   if (-not $trustedPathsResult) {
     throw 'Full non-phone patch report has no recognized Node REPL trusted-path result.'
   }
 
   $packageShortId = Split-Path -Leaf $package.InstallLocation | ForEach-Object { $_ -replace '_x64__.*$', '' }
+  if ($WithProviderRouting) { $packageShortId += '_combined' }
   $artifactDir = Join-Path (Join-Path $patchOutput $packageShortId) 'artifacts'
   $patchedCandidates = @(Get-ChildItem -LiteralPath $artifactDir -Filter '*_patched.msix' -File)
   if ($patchedCandidates.Count -ne 1) {
@@ -840,7 +848,8 @@ try {
   }
   $patchedPayload = Test-MsixPayload -Path $patchedMsix
   Write-Log "patched package payload verified: version=$($patchedInfo.Version) files=$($patchedPayload.Files) blocks=$($patchedPayload.Blocks)"
-  if ($sourceVersion.ToString(3) -in @('26.1212.4238','26.1215.4371','26.1215.5372','26.1215.8310')) {
+  if ($WithProviderRouting) { Assert-DesktopProviderRouting -Package $package -Asar $stagedAsar }
+  if (Get-DesktopFastReplayRequests $sourceVersion) {
     # Catch an incompatible provider or a resumed V2 build before closing Desktop.
     $webview = Join-Path (Split-Path -Parent $stagedAsar) 'webview.asar'
     $fast = Test-DesktopFastReplay -Package $package -WebviewPath $webview

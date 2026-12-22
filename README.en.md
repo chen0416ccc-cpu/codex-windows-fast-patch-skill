@@ -25,7 +25,7 @@
 
 </div>
 
-This community-maintained **Agent Skill** contains diagnostic workflows and repair scripts. It is not an official client or a universal one-click installer.
+This community-maintained **Agent Skill** uses verified builds as working examples. On a newer release the agent should [adapt the repair locally](references/local-adaptation.md), compare the shipped modules, test the changes and rerun the preview. No maintainer release or public contribution is required. If evidence is insufficient, preserve the original and identify the specific obstacle.
 
 The one-click repair preserves the runtime launcher when valid `HTTP_PROXY` and `HTTPS_PROXY` values are already inherited. Otherwise, it includes CUA browser proxy recovery using the explicit Windows HTTP system proxy, with original-byte backups and reapplication after proxy changes. Restart Codex after a write and verify Chrome and the in-app browser separately. Run `scripts/install-computer-use-local.ps1 -OnlyRuntimeProxy` for only this repair; add `-StrictVerifyOnly` for read-only checks. PAC, authenticated and non-HTTP fallback proxies are unsupported.
 
@@ -163,7 +163,9 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\start-provider-routing-repair.ps1" -Install
 ```
 
-The installer supports stock Windows x64 `26.1215.5372.0` and verified earlier provider patches for that build. It uses `-OnlyProviderRouting` and checks SHA-256 for six modules across two ASAR files. It exits if the current patch is already installed and stops on unknown or mixed inputs.
+Reviewed Windows x64 builds include `26.1215.5372`, `8310` and `9514` and known earlier patches that recover to those originals. The dedicated `-OnlyProviderRouting` path verifies six modules across both ASARs, the tab strip and package build. An exact match skips installation. Compare and validate new builds locally before writing. Keep mixed or unidentified inputs out of deployment.
+
+When both a full non-phone repair and provider switching are requested, follow the [combined workflow](references/local-adaptation.md#combined-repair) with `-WithProviderRouting`. It previews and verifies both changes in a single candidate. This switch defaults off. Local plugin repair alone needs no Desktop reinstall.
 
 If a failed conversation cannot switch providers, see the [troubleshooting guide in Chinese](references/provider-routing-troubleshooting.md) and its read-only diagnostic script. The client checks that the last turn has ended before reloading a failed conversation. Check the reason and select 点击重试 to retry the switch. The menu never resends a message. Check model compatibility and the current binding before retrying a message once.
 
