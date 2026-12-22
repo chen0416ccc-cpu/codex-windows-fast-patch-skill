@@ -1,8 +1,8 @@
 interface:
   display_name: "Codex Windows Fast Patch"
-  short_description: "Repair Model Experience, Desktop gates, plugins, Computer Use, remote control, and local history."
+  short_description: "Check and repair Windows Codex Desktop after updates"
   brand_color: "#2563EB"
-  default_prompt: "Use $codex-windows-fast-patch to inspect and selectively repair the Codex Desktop Model Experience group (Fast Mode request/UI, custom provider models hidden from the picker, the dependent blue-purple Power slider, and its Ultra toggle), plus locale, Chrome/browser_use, plugin marketplace, Computer Use gates/runtime, phone remote-control setup, missing inputSchema/dynamicTools thread-start failures, and local conversation provider/cwd recovery on Windows."
+  default_prompt: "Use $codex-windows-fast-patch to report the installed and latest skill versions in chat, diagnose my Windows Codex Desktop issue and verify the requested repair."
 
 policy:
   allow_implicit_invocation: true

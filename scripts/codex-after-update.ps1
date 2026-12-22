@@ -3,6 +3,8 @@ param(
   [switch]$CheckApp,
   [switch]$RepairPlugins,
   [switch]$RepairApp,
+  [switch]$Offline,
+  [switch]$KeepArtifacts,
   [string[]]$CustomModels,
   [string]$ReportPath,
   [string]$LogRoot,
@@ -114,6 +116,7 @@ $package = Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop | Sort-Object Ve
 if (-not $package -or [string]$package.Status -ne 'Ok') { throw 'No healthy current-user Codex package is registered.' }
 $report = [ordered]@{
   schemaVersion = 1; package = $package.PackageFullName; status = 'checking'; transaction = $null
+  skillUpdate = @{ Status = 'resume'; Reason = 'Preserve pinned deployment files.' }
   models = $null; pluginExitCode = $null; app = $null; action = 'none'
   limits = @('Package/CLI/runtime contracts only; visible menus, native screenshot/input and upstream speed are not verified.')
 }
@@ -135,12 +138,22 @@ if ($transactionStatus -in @('installed-needs-verification', 'verified-cleanup-n
       if ($pluginExit -ne 0) { throw 'Plugin refresh/verification failed; the pending installation was not redeployed or marked accepted.' }
       $report.pluginExitCode = $pluginExit
     }
-    & $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $finalizerScript -StatePath $transaction.StatePath | Out-Host
+    $retain = @()
+    if ($KeepArtifacts) { $retain += '-KeepArtifacts' }
+    & $powershellExe -NoProfile -ExecutionPolicy RemoteSigned -File $finalizerScript -StatePath $transaction.StatePath @retain | Out-Host
     if ($LASTEXITCODE -ne 0) { throw 'Existing installation acceptance did not pass; no new installer was started.' }
     $report.action = 'existing-installation-finalized'
     $report.status = 'verified-contracts'
   }
   Write-UpdateReport $report; return
+}
+# Preserve JSON stdout. Direct diagnostics check the skill but never replace
+# their own code while executing. Agent-led updates happen before this script.
+$checkSkill = Join-Path $PSScriptRoot 'update-skill-from-github.ps1'
+try {
+  $report.skillUpdate = & $checkSkill -Offline:($Offline -or $WhatIfPreference) -Quiet
+} catch {
+  $report.skillUpdate = @{ Status = 'check-failed'; Reason = 'Inspect the skill checkout separately.' }
 }
 try { $inventory = Get-RepairModelInventory; $report.models = $inventory } catch {
   $report.status = 'model-probe-failed'; Write-UpdateReport $report
@@ -177,6 +190,7 @@ if ($RepairApp -and $report.status -eq 'app-repair-needed') {
   if ($current.PackageFullName -cne $package.PackageFullName) { throw 'The package changed during diagnostics; rerun against the new version.' }
   if ($PSCmdlet.ShouldProcess($package.PackageFullName, 'Start the recoverable full non-phone repair (UAC and Desktop restart)')) {
     $launchParameters = @{ CustomModels = $CustomModels }
+    if ($KeepArtifacts) { $launchParameters.KeepArtifacts = $true }
     if ($DataRoot) { $launchParameters.DataRoot = $DataRoot }
     & $launcherScript @launchParameters
     $report.action = 'installer-dispatched'

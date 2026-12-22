@@ -11,6 +11,11 @@ function Write-Fixture([string]$RelativePath, [string]$Text) {
   [IO.File]::WriteAllText($path, $Text, [Text.UTF8Encoding]::new($false))
 }
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'codex-after-update.ps1') -Destination $root
+Write-Fixture 'update-skill-from-github.ps1' @'
+param([switch]$Offline,[switch]$Quiet)
+if (!$Quiet) { throw 'Keep stdout machine-readable.' }
+[pscustomobject]@{Status=if ($Offline) {'offline'} else {'current'}}
+'@
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'lib\post-update-readiness.ps1') -Destination (Join-Path $root 'lib')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'lib\registered-desktop-runtime.ps1') -Destination (Join-Path $root 'lib')
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'lib\repair-storage.ps1') -Destination (Join-Path $root 'lib')
@@ -32,11 +37,13 @@ if($VerifyOnly){[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'plugin-repaire
 if(Test-Path -LiteralPath $status){exit 7};exit 0
 '@
 Write-Fixture 'start-model-experience-repair.ps1' @'
-param([string[]]$CustomModels)
+param([string[]]$CustomModels,[switch]$KeepArtifacts)
+if($KeepArtifacts){[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'keep-launch'),'yes')}
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'installer-called'),($CustomModels -join ','))
 '@
 Write-Fixture 'complete-model-experience-repair.ps1' @'
-param([string]$StatePath)
+param([string]$StatePath,[switch]$KeepArtifacts)
+if($KeepArtifacts){[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'keep-resume'),'yes')}
 [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'finalizer-called'),$StatePath);exit 0
 '@
 $features = @('fast-mode', 'fast-mode UI', 'custom models', 'Power slider', 'Ultra slider local-fallback', 'locale i18n',
@@ -110,6 +117,8 @@ try {
   $result = Read-Result
   Require ($result.package -eq 'OpenAI.Codex_1.2.3.0_x64__fixture') 'Package identity was lost'
   Require ($result.status -eq 'app-check-needed') 'Unknown new package was claimed healthy'
+  Require ($result.skillUpdate.Status -eq 'current') 'Missing skill update state'
+  Require ((Read-Result @{Offline=$true}).skillUpdate.Status -eq 'offline') 'Offline check contacted Git'
   Require (-not(Test-Path -LiteralPath $checkRoot)) 'Default check created a build'
   $result = Read-Result @{CheckApp=$true}
   Require ($result.status -eq 'verified-contracts') 'Healthy dry-run rejected'
@@ -125,8 +134,10 @@ try {
   $result = Read-Result @{CheckApp=$true}
   Require ($result.status -eq 'app-repair-needed') 'Lost locale patch was not detected'
   $result = Read-Result @{RepairApp=$true;WhatIf=$true}
+  Require ($result.skillUpdate.Status -eq 'offline') 'WhatIf contacted Git'
   Require (-not(Test-Path -LiteralPath (Join-Path $root 'installer-called'))) 'WhatIf launched an installer'
-  $result = Read-Result @{RepairApp=$true}
+  $result = Read-Result @{RepairApp=$true;KeepArtifacts=$true}
+  Require (Test-Path -LiteralPath (Join-Path $root 'keep-launch')) 'Launcher lost KeepArtifacts'
   Require ($result.status -eq 'awaiting-installation-and-acceptance') 'Dispatch was reported as completed acceptance'
   Require ((Get-Content -LiteralPath (Join-Path $root 'installer-called') -Raw) -eq 'fixture-new,future-model') 'Installer lost active models'
   Remove-Marker 'installer-called'
@@ -153,7 +164,9 @@ try {
   }
   Set-State 'installed-needs-verification'
   Write-Fixture 'plugin-broken' 'yes'
-  $result = Read-Result @{RepairApp=$true;RepairPlugins=$true}
+  $result = Read-Result @{RepairApp=$true;RepairPlugins=$true;KeepArtifacts=$true}
+  Require ($result.skillUpdate.Status -eq 'resume') 'Running transaction should pin the skill'
+  Require (Test-Path -LiteralPath (Join-Path $root 'keep-resume')) 'Finalizer lost KeepArtifacts'
   Require ($result.action -eq 'existing-installation-finalized') 'Pending installation was not resumed'
   Require (-not(Test-Path -LiteralPath (Join-Path $root 'plugin-broken'))) 'Pending acceptance skipped requested plugin refresh'
   Require (-not(Test-Path -LiteralPath (Join-Path $root 'installer-called'))) 'Pending installation was redeployed'

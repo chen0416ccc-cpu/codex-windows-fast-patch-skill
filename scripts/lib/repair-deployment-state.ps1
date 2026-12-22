@@ -76,6 +76,9 @@ function Assert-RepairDeploymentState {
       'userSid', 'sessionId', 'acceptancePassed', 'cleanupStatus', 'transcriptPath', 'outputRoot', 'updatedUtc')) {
     if ($field -notin $fields) { throw "Repair state is missing field: $field" }
   }
+  if ('keepArtifacts' -in $fields -and $State.keepArtifacts -isnot [bool]) {
+    throw 'Repair artifact retention must be a boolean.'
+  }
   if ($State.schemaVersion -ne 1 -or $State.acceptancePassed -isnot [bool] -or
       $State.stage -notin @('preparing', 'deploying', 'verifying', 'recovering', 'failed',
         'cleanup-pending', 'cleanup-failed', 'verified-complete') -or

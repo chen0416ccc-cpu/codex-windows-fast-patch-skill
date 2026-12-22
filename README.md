@@ -114,14 +114,15 @@ Claude Code 可将目标改为 `$env:USERPROFILE\.claude\skills\codex-windows-fa
 
 ## 更新
 
-更新修复工具或修改补丁代码前，先核实实际更新来源，对比远端修复与本机修改，优先复用已覆盖的修复。按本页命令直接 `git clone` 安装的副本，`origin` 就是本项目，不需要另建 fork；检查工作区和远端地址后，可在对应跟踪分支上快进更新：
+每次智能体开始使用技能时，包括新电脑第一次使用，都会按流程检查实际加载的副本，并在聊天中报告本地版本、GitHub `main` 版本和结果。刚克隆的副本通常已是最新版。检查由调用技能触发，没有后台定时任务。恢复中断的安装时优先读取原记录，保留安装器使用的脚本。也可以在 PowerShell 中单独检查。
 
 ```powershell
-git -C $SkillRoot status --short
-git -C $SkillRoot remote -v
-git -C $SkillRoot fetch origin
-git -C $SkillRoot pull --ff-only
+$update = Join-Path $SkillRoot 'scripts\update-skill-from-github.ps1'
+$check = & $update -SkillRoot $SkillRoot
+$check | Select-Object Status, Source, Branch, Installed, Main, CleanMatch, Reason
 ```
+
+当状态为 `review-main` 时，先用 `git -C $SkillRoot diff $check.Before $check.Main` 核对差异，再执行 `& $update -SkillRoot $SkillRoot -ReviewedMain $check.Main`。智能体会在本项目干净的 `main` 分支上自动完成审查、复核提交、快进和重新读取。开发分支、指定版本和未提交的修改都会保留。Git 拉取失败时会尝试用 GitHub 公开 API 只读核对版本，无法据此安装。加 `-Offline` 可跳过技能联网检查。单独运行 `codex-after-update.ps1` 时，报告会包含 `skillUpdate`，运行中的脚本保持原样。
 
 如果已有自己的 fork，再额外对比本项目的 `main`，不要只检查 fork 是否最新。非 Git 安装副本应核实记录的来源和版本、保留本机修改，需要源码比对时再使用持久源码 checkout；普通诊断不要求用户建立仓库。具体见[远端审查与发布流程](references/remote-review-and-publication.md)。
 
@@ -160,6 +161,12 @@ powershell -NoProfile -ExecutionPolicy RemoteSigned -File "$SkillRoot\scripts\st
 
 使用 64 位 Windows PowerShell 5.1、支持 `node:sqlite` 的 Node.js 和 Python 3.11 或更高版本。缺少 Windows SDK 打包工具时，可在获准下载后给安装命令追加 `-InstallPrerequisites`。安装使用本机客户端生成更新包和回退包。首次安装可能创建并信任本机代码签名证书，需要 Windows 管理员确认。脚本先备份配置与会话索引数据库，再由独立进程原位更新并重启。安装或启动验证失败时会检查原版或尝试回退。重启后查看输出的运行目录中 `run-id.txt` 指向的子目录，检查 `status.json`、`install.log` 和 `result.md`。不要分享本机备份、签名材料或安装包。
 
+### 自动清理
+
+会话供应商补丁预演成功后会清理自己的临时目录。安装成功后，脚本核对目标版本、桌面窗口、核心进程和落盘记录，再删除本次制包目录、签名安装包和回退包。完整非手机修复通过验收后也会清理自己的制包文件。日志和供应商补丁的状态快照默认保留。可从供应商安装记录的 `cleanup` 或完整修复记录的 `cleanupStatus` 单独查看清理结果。失败、回退或验收不全时保留材料。
+
+需要留包排查或回退时加 `-KeepArtifacts`。仅供应商专项安装可用 `-Install -RemoveRunBackup` 在成功后连同本次专用快照一起清理，两种选项互斥。清理后无法再用这些包或快照回滚。[查看清理范围](references/deployment-and-cleanup.md)
+
 - 点侧栏左下角的名称，展开「默认提供商」即可切换。下面一行能直接开关统一。子菜单底部有「切换说明」和需要确认的「恢复原有绑定」。
 - 也可以打开「设置 → 模型提供商与网关 → 会话提供商」。**统一使用默认提供商**默认关闭。关闭时普通会话各用各的，开启后，没有单独指定的普通会话跟随默认提供商。已加载的空闲会话立即切换，运行中的任务继续用原提供商，任务结束后自动应用最后一次选择。未加载的历史会话在下次使用时切换。再关闭时，这些会话各自用回原来的提供商。
 - 「快速切换默认提供商」始终显示。点选后核对当前默认值，纯切换核实成功后无需重启。未统一时，新会话和主动选择「跟随默认提供商」的侧聊都会使用新默认值。名称相同时看域名，仍相同时看 ID。超过五家可按名称、域名或 ID 搜索。列表靠近窗口底部时会自动向上展开，内容过长时在列表内滚动。鼠标悬停或点击圆圈问号可查看说明。在本机三点菜单里切换已有提供商时，配置和实际默认值核对通过后无需重启。改动网关、登录方式或无法核实时，仍按原生提示处理。
@@ -177,7 +184,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\sync-cod
 
 预演时检查目标 ID、受影响文件、读取错误和备份空间。默认取 `config.toml` 顶层的 `model_provider`，缺省为 `openai`，也可用 `-Provider <ID>` 指定。若提示有在线跟随、固定或待恢复记录，请先处理，避免覆盖统一结果。确认后关闭桌面端、CLI 和其他写入程序，保留相同参数并去掉 `-DryRun` 执行。
 
-脚本保留双库同步、缺失记录迁移和可选的 `-RepairMissingCwdDirs`。它会同时核对普通及归档记录的首行和最后一条适用的会话设置事件。读取 `.jsonl.zst` 需要 Python 的 `zstandard`。损坏文件默认阻止写入，显式跳过时数据库仍会更新。原文件、数据库备份和清单默认放在 `<CodexHome>\backups_state\history-sync-agent` 下，请妥善保管。详细步骤和验收见 [SKILL.md](SKILL.md#provider-history-sync)。
+脚本保留双库同步、缺失记录迁移和可选的 `-RepairMissingCwdDirs`。它会同时核对普通及归档记录的首行和最后一条适用的会话设置事件。读取 `.jsonl.zst` 需要 Python 的 `zstandard`。损坏文件默认阻止写入，显式跳过时数据库仍会更新。原文件、数据库备份和清单默认放在 `<CodexHome>\backups_state\history-sync-agent` 下，请妥善保管。详细步骤和验收见 [历史恢复操作](references/provider-workflows.md#provider-history-sync)。
 
 ## 哪些修复会重新安装 Codex
 

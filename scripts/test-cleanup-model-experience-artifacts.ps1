@@ -20,7 +20,10 @@ $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($cleanupPath, [ref]$tokens, [ref]$errors)
 Assert ($errors.Count -eq 0) 'cleanup script PowerShell syntax'
 Assert ($null -ne $ast) 'cleanup script AST'
-$source = Get-Content -LiteralPath $cleanupPath -Raw
+$treePath = Join-Path $PSScriptRoot 'lib\repair-artifact-tree.ps1'
+$source = (Get-Content -LiteralPath $cleanupPath -Raw) + [Environment]::NewLine + (Get-Content -LiteralPath $treePath -Raw)
+$ast = [Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
+Assert ($errors.Count -eq 0) 'shared tree helpers and cleanup parse together'
 foreach ($required in @(
   'SupportsShouldProcess = $true',
   'if (-not $Clean)',
@@ -212,7 +215,7 @@ try {
     $cleanupFixture = Join-Path $fixtureRoot 'cleanup-entrypoint'
     New-Item -ItemType Directory -Path (Join-Path $cleanupFixture 'lib') | Out-Null
     Copy-Item -LiteralPath $cleanupPath -Destination $cleanupFixture
-    foreach ($name in @('repair-storage.ps1', 'repair-deployment-state.ps1')) {
+    foreach ($name in @('repair-storage.ps1', 'repair-artifact-tree.ps1', 'repair-deployment-state.ps1')) {
       Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib\$name") -Destination (Join-Path $cleanupFixture 'lib')
     }
     [IO.File]::WriteAllText((Join-Path $cleanupFixture 'install-computer-use-local.ps1'), 'exit 0')

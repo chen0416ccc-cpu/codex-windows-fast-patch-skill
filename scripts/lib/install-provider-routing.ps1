@@ -111,7 +111,7 @@ try {
   Checkpoint 'checking' '正在核对安装权限、签名和恢复包。' -Strict
   if([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -cne $plan.user -or $self.SessionId -ne $plan.session){throw 'Wrong installer identity or session'}
   foreach($scope in @('Process','User','Machine')){if([Environment]::GetEnvironmentVariable('CODEX_HOME',$scope)){throw 'Unexpected CODEX_HOME'}}
-  foreach($name in @('msix-safe-install.ps1','asar-integrity.ps1','appx-launch.ps1')){
+  foreach($name in @('msix-safe-install.ps1','asar-integrity.ps1','appx-launch.ps1','repair-storage.ps1','repair-artifact-tree.ps1','provider-artifacts.ps1')){
     $lib=Join-Path $base "lib\$name"
     Assert-Pinned $lib $plan.helpers.$name
     . $lib
@@ -170,7 +170,18 @@ try {
   Checkpoint 'deploying' '正在原位更新 Codex，桌面窗口会短暂关闭。' -Strict
   $outcome=Invoke-RecoverableMsixInstall -MsixPath $plan.patch.path -RecoveryMsixPath $plan.recovery.path -ValidateInstalledPackage {param($installed) Confirm-InstalledDesktop $installed}
   if($outcome.Success){
-    Checkpoint 'installed' '会话提供商子菜单已安装，Codex 已重新启动。'
+    # No cleanup until durable installation evidence exists. A cleanup error
+    # must never turn a successful launch into a rollback or failed install.
+    $state.cleanup='pending'
+    try {
+      Checkpoint 'installed' '会话提供商子菜单已安装，Codex 已重新启动。' -Strict
+      $state.cleanup=Clear-ProviderArtifacts -Run $base -Plan $plan -State $state
+    } catch {
+      $state.cleanup='incomplete'
+      Write-Log "Cleanup incomplete. $($_.Exception.Message)"
+    }
+    Write-Log "Artifact cleanup $($state.cleanup)"
+    Checkpoint 'installed' "会话提供商子菜单已安装。制包材料清理结果为 $($state.cleanup)。"
     exit 0
   }
   $state.error=[string]$outcome.Error

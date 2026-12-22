@@ -31,10 +31,14 @@ Test-Refusal {Start-ProviderRoutingDeployment -Run $run -RunId $id -PlanHash $ha
 Test-Refusal {Complete-ProviderRoutingDeployment -Run $run -RunId $id -PlanHash ('0'*64) -Install} 'Plan changed'
 Test-Refusal {Complete-ProviderRoutingDeployment -Run $run -RunId $id -PlanHash $hash -Install} 'identity mismatch'
 if(Test-Path -LiteralPath "$dir\release.json"){throw 'Released a stale process'}
+$status.started=$self.StartTime.ToUniversalTime().AddTicks(-1).ToString('o')
+$status|ConvertTo-Json|Set-Content -LiteralPath "$dir\status.json" -Encoding UTF8
+Test-Refusal {Complete-ProviderRoutingDeployment -Run $run -RunId $id -PlanHash $hash -Install} 'identity mismatch'
 $status.started=$self.StartTime.ToUniversalTime().ToString('o')
 $status|ConvertTo-Json|Set-Content -LiteralPath "$dir\status.json" -Encoding UTF8
 Complete-ProviderRoutingDeployment -Run $run -RunId $id -PlanHash $hash -Install
 $release=Get-Content -LiteralPath "$dir\release.json" -Raw -Encoding UTF8|ConvertFrom-Json
+if ((Get-Content -LiteralPath "$dir\release.json" -Raw -Encoding UTF8) -notlike "*$($status.started)*"){throw 'Start timestamp lost precision'}
 if($release.planHash -cne $hash -or $release.pid -ne $pid -or $release.handoffHash -cne (Get-FileHash -LiteralPath "$dir\handoff.md").Hash){throw 'Incorrect release'}
 Test-Refusal {Complete-ProviderRoutingDeployment -Run $run -RunId $id -PlanHash $hash -Install} 'already released'
 Write-Host 'PASS private directory, stale PID, plan hash, authorization, handoff and duplicate release'

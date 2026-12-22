@@ -62,6 +62,15 @@ Write-RepairDeploymentState -Path $statePath -State $postDeploy
 $roundTripAccepted = Read-RepairDeploymentState $statePath
 Assert ($roundTripAccepted.acceptancePassed -and $roundTripAccepted.verifiedPackageFullName -ceq $target.PackageFullName) 'JSON-loaded acceptance checkpoint writes atomically'
 Assert (@($modelListEvidence.serviceTiers) -contains 'ultrafast') 'advertised Ultrafast remains model-specific evidence'
+# A retained run that was interrupted must not lose its policy on resume.
+$keepState = Join-Path $logRoot 'retention.transcript.txt.state.json'
+$roundTripAccepted | Add-Member -NotePropertyName keepArtifacts -NotePropertyValue $true
+Write-RepairDeploymentState -Path $keepState -State $roundTripAccepted
+& (Join-Path $PSScriptRoot 'complete-model-experience-repair.ps1') -StatePath $keepState | Out-Null
+$kept = Read-RepairDeploymentState $keepState
+Assert ($kept.stage -eq 'verified-complete' -and $kept.cleanupStatus -eq 'retained-requested') 'resume retains a previously requested build'
+$kept.keepArtifacts = 'false'
+Assert-Throws { Write-RepairDeploymentState $keepState $kept } 'retention policy must be a boolean'
 $nonPriorityReplayEvidence = [pscustomobject]@{
   model = 'gpt-6.2-sol'; serviceTiers = @('priority'); replayModel = 'gpt-6.2-sol'
   configuredModel = 'deepseek-v4-1-flash-1017'; configuredServiceTiers = @()

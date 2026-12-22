@@ -121,14 +121,15 @@ For a provider explicitly configured with `requires_openai_auth=false`, the skil
 
 ## Update
 
-Before updating the repair tool or changing patch code, verify the actual update source, compare remote fixes with local changes, and reuse behavior already covered. A direct `git clone` using this page's command has this project as `origin`; no fork is required. After checking the working tree and remote URL, fast-forward the intended tracking branch:
+On first use and every new invocation the agent checks the loaded skill against GitHub `main` and reports both revisions and the result in chat. A fresh clone usually already matches. There is no background job. A resumed installer keeps its pinned files. To check manually, run the following in PowerShell.
 
 ```powershell
-git -C $SkillRoot status --short
-git -C $SkillRoot remote -v
-git -C $SkillRoot fetch origin
-git -C $SkillRoot pull --ff-only
+$update = Join-Path $SkillRoot 'scripts\update-skill-from-github.ps1'
+$check = & $update -SkillRoot $SkillRoot
+$check | Select-Object Status, Source, Branch, Installed, Main, CleanMatch, Reason
 ```
+
+For `review-main`, inspect `git -C $SkillRoot diff $check.Before $check.Main` before running `& $update -SkillRoot $SkillRoot -ReviewedMain $check.Main`. The agent automatically reviews, rechecks, fast-forwards and reloads a clean direct clone of `main`. It preserves private branches, pinned releases and edits. If Git fetch fails, a read-only GitHub API check can compare revisions but cannot install an update. Use `-Offline` to skip remote skill checks. Direct calls to `codex-after-update.ps1` report `skillUpdate` without changing the running scripts.
 
 If you already use a fork, also compare this project's `main`; checking only the fork does not establish freshness. For non-Git installations, verify the recorded source and version, preserve local changes, and use a persistent source checkout when source comparison is needed. Ordinary diagnosis does not require users to create a repository. See the [remote review and publication workflow](references/remote-review-and-publication.md).
 
@@ -168,6 +169,12 @@ If a failed conversation cannot switch providers, see the [troubleshooting guide
 
 Use 64-bit Windows PowerShell 5.1, Node.js with `node:sqlite` support and Python 3.11 or newer. If the Windows SDK packaging tools are missing, add `-InstallPrerequisites` after approving the download. Each machine builds its own update and recovery packages. First use may create and trust a local code signing certificate. Approve the Windows administrator prompt. After saving the configuration and SQLite index backups, an independent installer updates and restarts Desktop. If deployment or startup validation fails, it checks the original installation or attempts recovery. Read `run-id.txt` in the printed run directory to find the subdirectory with `status.json`, `install.log` and `result.md`. Keep all local backups, signing material and packages private.
 
+### Automatic cleanup
+
+A successful provider preview removes its own scratch directory. After installation, the target version, window, core process and saved result must agree before removal of the staging files and signed update and recovery packages. Accepted full non-phone repairs also clean their own build. Logs and private provider snapshots remain by default. Check `cleanup` (provider) or `cleanupStatus` (full repair) separately. Failed or recovered runs retain their materials.
+
+Use `-KeepArtifacts` to keep the packages for inspection or rollback. Only provider installation accepts `-Install -RemoveRunBackup` to also discard that run's private snapshot after success. These options conflict. Removed packages and snapshots cannot be used for rollback. [Cleanup details](references/deployment-and-cleanup.md)
+
 - Click the name at the bottom left of the sidebar and open 默认提供商 to switch. The unified mode switch is immediately below it. The submenu also offers help and a confirmed restore action.
 - The same controls remain under Settings → Model providers and gateways → 会话提供商. 统一使用默认提供商 starts off. When enabled, ordinary conversations follow the default unless they have an individual override. Loaded idle conversations switch immediately. Running tasks keep their current provider and switch automatically to the latest selection when finished. Unloaded history follows on next use. Turning it off restores the original provider for each unpinned conversation.
 - 快速切换默认提供商 is always visible. A selection applies immediately through modelProvider/default/set. With unification off it affects new chats and side chats explicitly following the default. The selector shows the hostname and, when necessary, the ID. Search by name, host or ID when there are more than five providers. When the settings panel is near the bottom of a short window, the list opens upward and keeps excess entries scrollable inside the viewport. Hover over or click a circled question mark for help. Switching between existing local providers from the native three-dot menu needs no restart once both configuration and the active default have been verified. Follow native prompts for gateway edits, authentication changes or inconclusive checks.
@@ -185,7 +192,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$SkillRoot\scripts\sync-cod
 
 Check the target ID, affected files, read errors and backup space. The default comes from top-level `model_provider` in `config.toml` or `openai` when missing. Override it with `-Provider <ID>`. Resolve warnings about follow, pins or pending restores first to avoid later overrides. Close Desktop, CLI sessions and other writers, then run the reviewed command without `-DryRun`.
 
-The standalone script retains dual-store sync, missing-row migration and optional `-RepairMissingCwdDirs`. It checks the first line and latest applicable settings event in active and archived history. Compressed `.jsonl.zst` files require Python `zstandard`. Corrupt files block writes by default. Explicit skips still allow database updates. Keep the originals, database snapshots and manifest under `<CodexHome>\backups_state\history-sync-agent` private. See [SKILL.md](SKILL.md#provider-history-sync) for recovery and acceptance.
+The standalone script retains dual-store sync, missing-row migration and optional `-RepairMissingCwdDirs`. It checks the first line and latest applicable settings event in active and archived history. Compressed `.jsonl.zst` files require Python `zstandard`. Corrupt files block writes by default. Explicit skips still allow database updates. Keep the originals, database snapshots and manifest under `<CodexHome>\backups_state\history-sync-agent` private. See [history recovery](references/provider-workflows.md#provider-history-sync) for recovery and acceptance.
 
 ## Which repairs reinstall Codex
 

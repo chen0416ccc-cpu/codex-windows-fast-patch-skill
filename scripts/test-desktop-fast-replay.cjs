@@ -6,7 +6,7 @@ const path = require('node:path');
 const desktop = require('./patch-desktop-261029.cjs');
 
 async function checkReplay(plan, layout, root, models) {
-  const current = ['26.1215.4371.0', '26.1215.5372.0'].includes(layout.version);
+  const current = ['26.1215.4371.0', '26.1215.5372.0', '26.1215.8310.0'].includes(layout.version);
   assert(current || layout.version === '26.1212.4238.0');
   const {loadDesktop, fixture, makeHost, verify, readHost} = require('./verify-desktop-fast.cjs')(layout.version);
   const candidates = new Map(plan.targets.map(t => [t.file, t.source]));

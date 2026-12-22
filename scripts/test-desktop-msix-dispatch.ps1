@@ -53,12 +53,12 @@ try {
     $entry=$reports|Where-Object{$_ -match '^(Pinned desktop|Model Experience pinned desktop|bundled marketplace copy pinned desktop|Thread automation instructions) patch result:'}
     if(-not $entry){throw "Dispatcher skipped the pinned $mode profile"}
     $needsFast = $mode -in @('full','models','full-heartbeat') -and
-      [bool]($entry -match '"version":\s*"26\.(?:1212\.4238|1215\.(?:4371|5372))\.0"')
+      [bool]($entry -match '"version":\s*"26\.(?:1212\.4238|1215\.(?:4371|5372|8310))\.0"')
     $replays=@($reports | Where-Object {$_ -like 'Desktop Fast fixture replay: *'})
     if($replays.Count -ne [int]$needsFast){throw "Unexpected Desktop Fast replay count for $mode"}
     if($needsFast){
       $fast=($replays[0].Substring('Desktop Fast fixture replay: '.Length)|ConvertFrom-Json).desktopFast
-      if($fast.ui -ne 6 -or $fast.requests -ne $(if ($entry -match "1215\.(?:4371|5372)") {7} else {4}) -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
+      if($fast.ui -ne 6 -or $fast.requests -ne $(if ($entry -match "1215\.(?:4371|5372|8310)") {7} else {4}) -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
       $checks++
     }
     foreach($line in $entry) {

@@ -2,7 +2,7 @@
 
 ## Before using or updating the skill
 
-Start each task with the self-update check in SKILL.md. A direct clone uses the project main branch. Only a clean checkout at the fetched commit counts as an exact match. Show the user both revisions and disclose local differences. Keep the files used by a running installer fixed. On a network failure continue applicable local work and report the unavailable comparison.
+Start each task with the self-update check in SKILL.md. A direct clone can fast-forward only its clean main branch. Preserve a private branch or a detached checkout. If Git fetch fails, the public GitHub API may confirm the current commit or identify a difference. An API comparison cannot authorize a merge. Only a clean checkout at the fetched commit counts as an exact match. Show the user both revisions and disclose local differences. Keep the files used by a running installer fixed. If neither source is reachable, continue applicable local work and report the unavailable comparison.
 
 Before accepting a PR or updating the installation, compare the old and new behavior, including defaults, supported versions, removed commands and changes to automatic actions. Check the diff from the integration base and retest older paths that share code. Report what the author changed, what you added, why the change is useful, which behavior narrowed and which checks remain unverified. Include the final commit and decision in the result.
 

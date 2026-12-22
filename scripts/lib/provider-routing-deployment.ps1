@@ -16,7 +16,8 @@ function New-ProviderRunDirectory([string]$Path) {
   if(!(Get-Acl -LiteralPath $Path).AreAccessRulesProtected){throw 'Cannot protect the private run directory'}
 }
 function New-ProviderRoutingPlan {
-  param([string]$Run,[string]$Expected)
+  param([string]$Run,[string]$Expected,[switch]$KeepArtifacts,[switch]$RemoveRunBackup)
+  if ($KeepArtifacts -and $RemoveRunBackup) { throw 'Conflicting provider artifact policy.' }
   $scripts=Split-Path -Parent $PSScriptRoot
   $ps=Join-Path $PSHOME 'powershell.exe'
   if(!(Get-Acl -LiteralPath $Run).AreAccessRulesProtected){throw 'Run directory must be private'}
@@ -30,6 +31,7 @@ function New-ProviderRoutingPlan {
   $folders=@(Get-ChildItem -LiteralPath "$Run\backup" -Directory)
   if($folders.Count -ne 1){throw 'Missing or ambiguous backup'}
   $backup=$folders[0].FullName
+  Set-ProviderArtifactMarker $backup $Run
   foreach($name in @('.codex-global-state.json','session_index.jsonl')){
     if(Test-Path -LiteralPath "$desktop\$name" -PathType Leaf){Copy-Item -LiteralPath "$desktop\$name" -Destination $backup}
   }
@@ -63,7 +65,7 @@ for name in ('state_5.sqlite', 'cwfp-provider-routing-v1.sqlite'):
   $null=New-Item -ItemType Directory -Path $dir
   $null=New-Item -ItemType Directory -Path "$Run\lib"
   $helpers=[ordered]@{}
-  foreach($name in @('msix-safe-install.ps1','asar-integrity.ps1','appx-launch.ps1')){
+  foreach($name in @('msix-safe-install.ps1','asar-integrity.ps1','appx-launch.ps1','repair-storage.ps1','repair-artifact-tree.ps1','provider-artifacts.ps1')){
     Copy-Item -LiteralPath "$PSScriptRoot\$name" -Destination "$Run\lib"
     $helpers[$name]=(Get-FileHash -LiteralPath "$PSScriptRoot\$name").Hash
   }
@@ -76,6 +78,8 @@ for name in ('state_5.sqlite', 'cwfp-provider-routing-v1.sqlite'):
     patch=$patch
     recovery=$recovery
     backup=$backup
+    keepArtifacts=[bool]$KeepArtifacts
+    removeRunBackup=[bool]$RemoveRunBackup
     snapshots=$snapshots
     helpers=$helpers
     installer=(Get-FileHash -LiteralPath $installer).Hash
@@ -132,6 +136,9 @@ function Complete-ProviderRoutingDeployment {
     if(!(Get-Process -Id $installerId -ErrorAction SilentlyContinue) -or (Get-Date) -gt $deadline){throw "No verified independent installer. Check $dir"}
   } while($true)
   $proc=Get-Process -Id $installerId -ErrorAction Stop
+  # Newer ConvertFrom-Json versions parse UTC timestamps as DateTime.
+  # Preserve the exact round-trip representation for the PID reuse check and release.
+  if ($status.started -is [datetime]) { $status.started=$status.started.ToUniversalTime().ToString('o') }
   if($status.run -cne $RunId -or $status.pid -ne $proc.Id -or $status.session -ne $plan.session -or
      $proc.SessionId -ne $plan.session -or $proc.StartTime.ToUniversalTime().ToString('o') -cne $status.started){
     throw 'Installer identity mismatch'
@@ -145,6 +152,7 @@ function Complete-ProviderRoutingDeployment {
     "原安装为 $($pkg.PackageFullName)，计划安装 $($plan.patch.version)。"
     "请先查看 $dir\status.json 和 $dir\install.log，避免重复安装。"
     "备份目录为 $($plan.backup)。"
+    "以下路径记录安装时的材料。验收后请查 status.json 中的 cleanup 和 install.log。保留制包目录为 $($plan.keepArtifacts)，清理本次快照为 $($plan.removeRunBackup)。"
     "安装包为 $($plan.patch.path)，SHA-256 为 $($plan.patch.sha256)。"
     "回退包为 $($plan.recovery.path)，SHA-256 为 $($plan.recovery.sha256)。"
     "安装计划为 $dir\plan.json，SHA-256 为 $PlanHash。"
