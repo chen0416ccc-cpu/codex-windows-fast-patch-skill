@@ -16,6 +16,7 @@ const desktop2612095187 = require('./desktop-2612095187-profiles.json');
 const desktop2612122500 = require('./desktop-2612122500-profiles.json');
 const desktop2612154371 = require('./desktop-2612154371-profiles.json');
 const desktop2612152850 = require('./desktop-2612152850-profiles.json');
+const desktop2612185643 = require('./desktop-2612185643-profiles.json');
 const { profiles: projectProfiles, relativePath: projectPath } = require('./patch-project-archive-state.cjs');
 const modelExperienceKinds = new Set(['custom-models', 'fast-request', 'fast-ui', 'ultra', 'ultra-host']);
 
@@ -43,7 +44,7 @@ for (const {version, file, sha256} of variants) {
 function layouts() {
   return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850, { ...desktop2612154371,
     variants: routingLayouts,
-  }].flatMap(layout => [
+  }, desktop2612185643].flatMap(layout => [
     { version: layout.version, files: layout.files, native: layout.native },
     ...(layout.variants ?? []).map(variant => {
       const swap = profile => variant.files[profile.file] ? { ...profile, ...variant.files[profile.file] } : profile;
@@ -75,29 +76,44 @@ const localFastTag = '/*CWP_LOCAL_TIER_4238_V1*/';
 
 // These additional edits form one reversible unit on top of a pinned V2 asset.
 // Never infer a local provider from a null auth method alone.
-function localFastEdits(profile) {
-  const [edit] = profile.edits;
+function localFastEntries(profile) {
+  if (!profile.localFast) return [];
+  if (Array.isArray(profile.localFast)) return profile.localFast;
   assert.equal(profile.edits.length, 1);
-  const {host, view, gate, loading, data, pending, error, method, config} = profile.localFast;
-  if (edit.kind === 'fast-ui') {
-    // Recompute after the memoized method check: loading and policy can change
-    // without the auth method ever changing from null.
-    const tail = `${loading}=!!${view}?.isLoading||${gate}&&${pending};`;
-    const ready = `"local"===${host}&&${view}?.authMethod===null&&${view}.requiresAuth===false&&` +
-      `${view}.isLoading===false&&!${error}&&!${pending}&&${data}?.supportsIndependentSpeedModes===true`;
-    return [[',' + tail, `;${localFastTag}${gate}=${gate}||(${ready});let ${tail}`]];
+  return [{ kind: profile.edits[0].kind, ...profile.localFast }];
+}
+
+function localFastEdits(profile, selectedEdits = profile.edits) {
+  const activeKinds = new Set(selectedEdits.map(edit => edit.kind));
+  const pairs = [];
+  for (const spec of localFastEntries(profile)) {
+    if (!activeKinds.has(spec.kind)) continue;
+    const edit = profile.edits.find(candidate => candidate.kind === spec.kind);
+    assert(edit, `Missing ${spec.kind} edit for localFast`);
+    const {host, view, gate, loading, data, pending, error, method, config} = spec;
+    if (spec.kind === 'fast-ui') {
+      // Recompute after the memoized method check: loading and policy can change
+      // without the auth method ever changing from null.
+      const tail = `${loading}=!!${view}?.isLoading||${gate}&&${pending};`;
+      const ready = `"local"===${host}&&${view}?.authMethod===null&&${view}.requiresAuth===false&&` +
+        `${view}.isLoading===false&&!${error}&&!${pending}&&${data}?.supportsIndependentSpeedModes===true`;
+      pairs.push([',' + tail, `;${localFastTag}${gate}=${gate}||(${ready});let ${tail}`]);
+      continue;
+    }
+    assert.equal(spec.kind, 'fast-request');
+    // Each pinned fast-request copy reuses the loader name for the inner auth method.
+    const state = `${config}=${method}("${spec.requirements ?? 'B81s'}")`;
+    const published = spec.published ?? 'SPnB';
+    const fetch = `let ${data}=await ${config}.G(e,t,{priority:"critical"});`;
+    const guard = 'cwpLocal?.authLoading===false&&cwpLocal.authMethod===null&&cwpLocal.requiresAuth===false';
+    pairs.push(
+      [state + ';' + method + '.d(t,{},{q:', state + `,cwpSpeedState=${method}("${published}");${method}.d(t,{},{q:`],
+      [edit.after, localFastTag + `const cwpLocal=${method}===null&&t==="local"?e.get(cwpSpeedState.P):null;` +
+        edit.after.replace(')return null;', `&&!(${guard}))return null;`)],
+      [fetch + 'return e.query', fetch + `if(cwpLocal&&${data}?.supportsIndependentSpeedModes!==true)return null;return e.query`],
+    );
   }
-  assert.equal(edit.kind, 'fast-request');
-  // Each pinned G4w3 copy reuses the loader name for the inner auth method.
-  const state = `${config}=${method}("${profile.localFast.requirements ?? 'B81s'}")`;
-  const fetch = `let ${data}=await ${config}.G(e,t,{priority:"critical"});`;
-  const guard = 'cwpLocal?.authLoading===false&&cwpLocal.authMethod===null&&cwpLocal.requiresAuth===false';
-  return [
-    [state + ';' + method + '.d(t,{},{q:', state + `,cwpSpeedState=${method}("SPnB");${method}.d(t,{},{q:`],
-    [edit.after, localFastTag + `const cwpLocal=${method}===null&&t==="local"?e.get(cwpSpeedState.P):null;` +
-      edit.after.replace(')return null;', `&&!(${guard}))return null;`)],
-    [fetch + 'return e.query', fetch + `if(cwpLocal&&${data}?.supportsIndependentSpeedModes!==true)return null;return e.query`],
-  ];
+  return pairs;
 }
 
 function restoreState(source, profile) {
@@ -127,7 +143,7 @@ function restoreState(source, profile) {
       let original = state.source;
       try {
         if (profile.localFast && original.includes(localFastTag)) {
-          for (const [before, after] of localFastEdits(profile).reverse()) {
+          for (const [before, after] of localFastEdits(profile, edits).reverse()) {
             original = replaceOnce(original, after, before);
           }
         }
@@ -164,7 +180,7 @@ function transform(source, profile, models, scope = 'desktop') {
   let desktop = edits.reduce((text, edit) => replaceOnce(text, edit.before,
     edit.after.replace('__MODELS_JSON__', () => JSON.stringify(models))), original);
   if (profile.localFast && edits.length) {
-    for (const [before, after] of localFastEdits(profile)) desktop = replaceOnce(desktop, before, after);
+    for (const [before, after] of localFastEdits(profile, edits)) desktop = replaceOnce(desktop, before, after);
   }
   const output = projectEdits.reduce((text, [before, after]) => replaceOnce(text, before, after), desktop);
   return { original, source: output, status: source === output ? 'already-patched' : 'patched' };
@@ -221,7 +237,7 @@ if (require.main === module) {
     assert(matches.length <= 1, 'Ambiguous Desktop model assets. Inspect both archives before patching.');
     const version = matches[0]?.version;
     const split = version && layouts().findIndex(l => l.version === version) >= layouts().findIndex(l => l.version === desktop26112312889.version);
-    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version)].includes(version);
+    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version), desktop2612185643.version].includes(version);
     console.log(JSON.stringify({version: version || null, split: !!split, replay}));
     return;
   }

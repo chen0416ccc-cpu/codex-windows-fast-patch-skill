@@ -120,10 +120,19 @@ function Get-DesktopFastReplayRequests {
   param([version]$Version)
   $build = $Version.ToString(3)
   if ($build -ceq '26.1212.4238') { return 4 }
+  if ($build -ceq '26.1218.5643') { return 1 }
   if ($build -in @('26.1215.4371','26.1215.5372')) { return 7 }
   $table = Join-Path (Split-Path -Parent $PSScriptRoot) 'desktop-2612155372-model-variants.json'
   $variants = Get-Content -LiteralPath $table -Raw -Encoding UTF8 | ConvertFrom-Json
   if (($build + '.0') -in @($variants.version)) { return 7 }
+  return 0
+}
+
+function Get-DesktopFastReplayUi {
+  param([version]$Version)
+  $build = $Version.ToString(3)
+  if ($build -ceq '26.1218.5643') { return 1 }
+  if (Get-DesktopFastReplayRequests $Version) { return 6 }
   return 0
 }
 
@@ -145,7 +154,8 @@ function Assert-DesktopProviderRouting {
 function Test-DesktopFastReplay {
   param([Parameter(Mandatory=$true)]$Package, [string]$WebviewPath)
   $expected = Get-DesktopFastReplayRequests $Package.Version
-  if (!$expected) { throw 'Unsupported Desktop Fast replay version.' }
+  $expectedUi = Get-DesktopFastReplayUi $Package.Version
+  if (!$expected -or !$expectedUi) { throw 'Unsupported Desktop Fast replay version.' }
   $profile = ([version]$Package.Version).ToString(3) + '.0'
   $cli = Get-RegisteredCodexModelCli $Package
   if (-not $WebviewPath) { $WebviewPath = Join-Path (Split-Path -Parent $cli) 'webview.asar' }
@@ -160,7 +170,7 @@ function Test-DesktopFastReplay {
       -not $result.PSObject.Properties['replayModel'] -or [string]$result.replayModel -cne [string]$result.model -or
       -not $result.configuredModel -or -not $result.PSObject.Properties['configuredServiceTiers'] -or
       -not $configuredPriorityIsBool -or $null -eq $result.desktopFast -or
-      $result.desktopFast.ui -ne 6 -or $result.desktopFast.requests -ne $expected -or
+      $result.desktopFast.ui -ne $expectedUi -or $result.desktopFast.requests -ne $expected -or
       $result.desktopFast.explicitFast -ne 'priority' -or
       -not $result.desktopFast.PSObject.Properties['configuredExplicitFast'] -or
       $null -ne $result.desktopFast.standard -or

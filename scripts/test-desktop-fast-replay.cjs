@@ -6,21 +6,32 @@ const path = require('node:path');
 const desktop = require('./patch-desktop-261029.cjs');
 
 async function checkReplay(plan, layout, root, models) {
-  const current = layout.version === '26.1215.4371.0' || desktop.routingLayouts.some(l => l.version === layout.version);
+  const unified = layout.version === '26.1218.5643.0';
+  const current = unified || layout.version === '26.1215.4371.0' || desktop.routingLayouts.some(l => l.version === layout.version);
   assert(current || layout.version === '26.1212.4238.0');
   const {loadDesktop, fixture, makeHost, verify, readHost} = require('./verify-desktop-fast.cjs')(layout.version);
   const candidates = new Map(plan.targets.map(t => [t.file, t.source]));
   const read = file => candidates.get(file) ?? fs.readFileSync(path.join(root, file), 'utf8');
   const legacy = new Map();
+  let fastCount = 0;
   for (const p of layout.files.filter(p => p.localFast)) {
     const {input, source} = plan.targets.find(t => t.file === p.file);
-    const [edit] = p.edits;
-    const v2 = input.replace(edit.before, edit.after);
+    const specs = Array.isArray(p.localFast) ? p.localFast : [{kind: p.edits[0].kind}];
+    fastCount += specs.length;
+    const v2 = p.edits.reduce((text, edit) => text.replace(edit.before, () =>
+      edit.after.replace('__MODELS_JSON__', () => JSON.stringify(models))), input);
     legacy.set(p.file, v2);
-    for (const scope of ['desktop', 'model-experience']) {
-      assert.equal(desktop.transform(v2, p, models, scope).source, source);
-      assert.equal(desktop.transform(input, p, models, scope).source, source);
-      assert.equal(desktop.transform(source, p, models, scope).status, 'already-patched');
+    if (Array.isArray(p.localFast)) {
+      assert.equal(desktop.transform(v2, p, models, 'desktop').source, source);
+      assert.equal(desktop.transform(input, p, models, 'desktop').source, source);
+      assert.equal(desktop.transform(source, p, models, 'desktop').status, 'already-patched');
+      assert.equal(desktop.transform(source, p, models, 'model-experience').source, source);
+    } else {
+      for (const scope of ['desktop', 'model-experience']) {
+        assert.equal(desktop.transform(v2, p, models, scope).source, source);
+        assert.equal(desktop.transform(input, p, models, scope).source, source);
+        assert.equal(desktop.transform(source, p, models, scope).status, 'already-patched');
+      }
     }
     assert.equal(desktop.restore(source, p), input);
     for (const bad of [source.replace('/*CWP_LOCAL_TIER_4238_V1*/', ''),
@@ -28,7 +39,7 @@ async function checkReplay(plan, layout, root, models) {
       assert.throws(() => desktop.restore(bad, p), /Unsupported/);
     }
   }
-  assert.equal(legacy.size, current ? 13 : 10);
+  assert.equal(fastCount, unified ? 2 : current ? 13 : 10);
   assert.throws(() => loadDesktop(file => legacy.get(file) ?? read(file)), /Fast overlay missing/);
   const bundle = loadDesktop(read);
   const local = fixture();
@@ -141,7 +152,7 @@ async function checkReplay(plan, layout, root, models) {
   await assert.rejects(verify(bundle, {...local, models: local.models.map(m => ({...m, hidden: true}))}), /hidden/);
   const standard = await verify(bundle, {...local, config: {...local.config, service_tier: 'default'}});
   assert.equal(standard.desktopFast.fromConfig, null);
-  return {cases: cases.length, checks: cases.length * legacy.size, memoTransitions: controls.length,
+  return {cases: cases.length, checks: cases.length * fastCount, memoTransitions: controls.length,
     v2Upgrades: legacy.size, speedPaths: paths.length};
 }
 

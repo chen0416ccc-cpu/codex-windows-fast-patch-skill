@@ -2517,6 +2517,7 @@ function Get-ChromeNativeHostLayout {
     '26.1215.61830' = 'E2E48407051670D1EFA2AF68A152A2989DE59F34C17A6675D2EA66FA9188C1EC'
     '26.1215.71434' = '9B90567BFD709427E12C280F0E4DBF40638086BF34D285A92806CBCCF76C207E'
     '26.1215.22330' = '207C8DC48A2DF4326C2B1E89C2DDB454397608F75FFE729DC351FC3732EE29DF'
+    '26.1218.42203' = 'A8DCE5F663809C97242381345A6955FCC6118B84EE7D5BB58437328ECBAEED69'
   }
   $installerHashes = @{
     '26.1123.92249' = '12BF0600D5EFD75E168FF8E1FDCB435F57813BAAD46BB8AC22C11207A7384988'
@@ -2533,6 +2534,7 @@ function Get-ChromeNativeHostLayout {
     '26.1215.61830' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
     '26.1215.71434' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
     '26.1215.22330' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
+    '26.1218.42203' = 'CD13339618720179E32844221EF47C72B51C863267512089CFE926E0EF1DD3CF'
   }
   $version = Get-PluginVersion $packagedRoot
   if (-not $hostHashes.ContainsKey($version) -or
@@ -3758,13 +3760,17 @@ function Patch-ChromeWindowsRegistryParsing {
   }
 
   $nativeHostPath = Join-Path $ChromePluginRoot 'scripts\check-native-host-manifest.js'
+  $diagnosticsPath = Join-Path $ChromePluginRoot 'scripts\chromium-browser-diagnostics.mjs'
   $nativeOld = 'if (match && match[1] === valueName) return stripRegistryString(match[2]);'
   $nativeNew = 'if (match && (valueName === "(Default)" || match[1] === valueName)) return stripRegistryString(match[2]);'
   if (-not (Test-Path -LiteralPath $nativeHostPath -PathType Leaf)) {
     throw "missing Chrome native-host registry helper: $nativeHostPath"
   }
   $nativeContent = [System.IO.File]::ReadAllText($nativeHostPath, [System.Text.UTF8Encoding]::new($false))
-  if (-not $nativeContent.Contains($nativeNew)) {
+  $nativeLocalizedSupported = $nativeContent.Contains('parseWindowsNativeHostRegistryPath(output, registryKey)') -and
+    (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) -and
+    ([System.IO.File]::ReadAllText($diagnosticsPath, [System.Text.UTF8Encoding]::new($false))).Contains('export function parseWindowsNativeHostRegistryPath(output, registryKey)')
+  if (-not $nativeContent.Contains($nativeNew) -and -not $nativeLocalizedSupported) {
     if (-not $nativeContent.Contains($nativeOld)) {
       throw "Chrome native-host registry parser anchor not found: $nativeHostPath"
     }
