@@ -54,8 +54,10 @@ function verify(fixture, state) {
       // Fast gates get a second, reversible edit after the profile's V2 edit.
       // Verify both layers and the pinned original after every project operation.
       assert(actual.includes('/*CWP_LOCAL_TIER_4238_V1*/') && actual.includes('requiresAuth===false'), file);
-      assert(actual.includes(desktopProfile.edits[0].kind === 'fast-ui' ?
-        'CODEX_SERVICE_TIER_UI_V2' : 'CODEX_SERVICE_TIER_REQUEST_V2'), file);
+      const fastKinds = Array.isArray(desktopProfile.localFast) ? desktopProfile.localFast.map(s => s.kind) : [desktopProfile.edits[0].kind];
+      for (const kind of fastKinds) {
+        assert(actual.includes(kind === 'fast-ui' ? 'CODEX_SERVICE_TIER_UI_V2' : 'CODEX_SERVICE_TIER_REQUEST_V2'), file);
+      }
       assert.equal(desktop.restore(actual, desktopProfile), original, file);
       assert.equal(desktop.restore(expected, desktopProfile), original, file);
     } else {

@@ -40,6 +40,8 @@ profiles.push({
 const sharedHosts = [
   require('./desktop-2612122500-profiles.json'),
   require('./desktop-2612152850-profiles.json'),
+  require('./desktop-2612185643-profiles.json'),
+  require('./desktop-2612186710-profiles.json'),
   ...require('./patch-desktop-261029.cjs').layouts().filter(layout =>
     ['26.1215.4371.0', '26.1215.5372.0'].includes(layout.version)),
 ].map(layout => {

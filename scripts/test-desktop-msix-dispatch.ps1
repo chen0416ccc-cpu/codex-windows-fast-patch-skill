@@ -56,18 +56,20 @@ try {
     if(-not $entry){throw "Dispatcher skipped the pinned $mode profile"}
     $desktopLine = @($entry | Where-Object { $_ -match '^(Pinned desktop|Model Experience pinned desktop)' })[0]
     $version = if ($desktopLine) { ($desktopLine.Substring($desktopLine.IndexOf(':')+1) | ConvertFrom-Json).version }
-    $needsFast = $mode -in @('full','models','full-heartbeat') -and ($version -in $sevenPaths -or $version -eq '26.1212.4238.0')
+    $needsFast = $mode -in @('full','models','full-heartbeat') -and ($version -in $sevenPaths -or $version -in @('26.1212.4238.0','26.1218.5643.0','26.1218.6710.0'))
     $replays=@($reports | Where-Object {$_ -like 'Desktop Fast fixture replay: *'})
     if($replays.Count -ne [int]$needsFast){throw "Unexpected Desktop Fast replay count for $mode"}
     if($needsFast){
       $fast=($replays[0].Substring('Desktop Fast fixture replay: '.Length)|ConvertFrom-Json).desktopFast
-      if($fast.ui -ne 6 -or $fast.requests -ne $(if ($version -in $sevenPaths) {7} else {4}) -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
+      $expectedUi = if ($version -in @('26.1218.5643.0','26.1218.6710.0')) {1} else {6}
+      $expectedReq = if ($version -in @('26.1218.5643.0','26.1218.6710.0')) {1} elseif ($version -in $sevenPaths) {7} else {4}
+      if($fast.ui -ne $expectedUi -or $fast.requests -ne $expectedReq -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
       $checks++
     }
     foreach($line in $entry) {
       $report=$line.Substring($line.IndexOf(':')+1)|ConvertFrom-Json
       if($report.file) {
-        if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2770.0','26.1209.5187.0','26.1212.2500.0','26.1215.2850.0','26.1215.4371.0','26.1215.5372.0') -and $report.status -eq 'already-open-native')){throw 'Unexpected original heartbeat status'}
+        if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2770.0','26.1209.5187.0','26.1212.2500.0','26.1215.2850.0','26.1215.4371.0','26.1215.5372.0','26.1218.5643.0','26.1218.6710.0') -and $report.status -eq 'already-open-native')){throw 'Unexpected original heartbeat status'}
       } else {
         if(@($report.files|Where-Object status -ne 'patched').Count){throw 'Original desktop files were not patched'}
         if($mode -eq 'models' -and @($report.files.kinds|Where-Object{$_ -eq 'trusted-paths'}).Count){throw 'Model-only mode included trust edits'}

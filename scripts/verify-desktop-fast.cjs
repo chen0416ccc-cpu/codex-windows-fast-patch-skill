@@ -9,19 +9,39 @@ const desktop = require('./patch-desktop-261029.cjs');
 const { readHeader } = require('./repack-project-archive-asar.cjs');
 const { withAppServer } = require('./probe-repair-models.cjs');
 
+const legacyIds = {
+  rules: 'eWgO', net: 'mGK9', auth: 'MVV8', authDep: 'V40u', speed: 'l2g8', errors: 'FaT4',
+  ui: 'ipV4', request: 'G4w3', tiers: 'vbdk', picker: 'PAzX',
+  published: 'SPnB', query: 'fo2r', view: 'h6fL', preference: 'Biv6', api: 'Dgwo',
+  host: 'N2rm', config: 'wCOm', log: 'WFY2', localHost: 'kfGJ', wrapPromise: 'q77y',
+  authVar: 'Z'
+};
 const builds = {
   '26.1212.4238.0': {
     rules: ['async/317556.8353352932.js', '381f09033961f7893e81ab1dad1e1f3a7f2e7d120df77f09a597958dacc55c0b'],
     net: ['async/100879.5f5aefd9db.js', 'aa7d12391d56fbcd5b8a2137c724b2cced74fb5a3edfe1d55ad1693075da6e25'],
-    requests: 4, speed: 'WO5N', requirements: 'B81s', memo: 'k0sT'
+    uiCount: 6, requests: 4, speed: 'WO5N', requirements: 'B81s', memo: 'k0sT', ids: legacyIds
   },
   '26.1215.4371.0': {
     rules: ['25888.2a17f609e4.js', 'b42a14ccab59f1085cb245ed4e2e16ea5e1371b6ff30179748159243699f83b9'],
     net: ['async/141717.88562a96e2.js', 'b07c291e872adc5373b2e9094fb9d04460e7e8f0c4d546b9ae5c46b0d0ed82ba'],
-    requests: 7, speed: 'Wm8S', requirements: 'kwco', memo: 'tB0X', errors: true
+    uiCount: 6, requests: 7, speed: 'Wm8S', requirements: 'kwco', memo: 'tB0X', errors: true, ids: legacyIds
+  },
+  '26.1218.5643.0': {
+    rules: ['446058.9c86ee8e7d.js', '50b523000b9b8d516b0c18f879867cbf9df833414fda9cdfd92560031d35afb5'],
+    netInMain: true,
+    uiCount: 1, requests: 1, speed: 'Wm8S', requirements: 'HnyO', memo: 'tB0X', errors: true,
+    ids: {
+      rules: 'AxrN', net: 'INXi', auth: 'r2UI', authDep: 'dTMQ', speed: 'cUf3', errors: 'Y7Mq',
+      ui: 'mh0N', request: 'E8TH', tiers: 'cEMP', picker: 'PBjE',
+      published: 'tIwb', query: 'KQsa', view: 'zrxW', preference: 'qFGj', api: 'tR6j',
+      host: 'yEyV', config: 'YXr0', log: 'Rhz8', localHost: 'slS7', wrapPromise: 'nQsk',
+      authVar: 'X'
+    }
   }
 };
 // These builds ship the same pinned rules, network modules and Fast contracts.
+builds['26.1218.6710.0'] = builds['26.1218.5643.0'];
 for (const {version} of desktop.routingLayouts) builds[version] = builds['26.1215.4371.0'];
 const published = Symbol('published host state');
 const preference = Symbol('thread speed');
@@ -57,24 +77,39 @@ function loadDesktop(read, version) {
     desktop.restore(src, p);
     return src;
   }
-  const rules = moduleFactory(pinned(...build.rules), 'eWgO')();
-  const net = moduleFactory(pinned(...build.net), 'mGK9')({
-    aPIw: {_: (_, v) => v}, WSqI: {_: state => { if (state.hasError) throw state.error; }},
-    kfGJ: {f: 'local'}, q77y: {P: x => Promise.resolve(x)}
-  });
-  const auth = moduleFactory(shared('startup-sdk-budget'), 'MVV8')({V40u: {K: () => null}});
+  const ids = build.ids;
+  const rules = moduleFactory(pinned(...build.rules), ids.rules)();
+  const auth = moduleFactory(shared('startup-sdk-budget'), ids.auth)({[ids.authDep]: {K: () => null}});
   const main = shared('custom-models');
-  assert(main.includes('authLoading:Z.isLoading,authMethod:Z.authMethod') && main.includes('requiresAuth:Z.requiresAuth'));
-  const speed = moduleFactory(main, 'l2g8')({eWgO: rules, [build.speed]: {Y: x => x}});
-  const errors = build.errors ? moduleFactory(main, 'FaT4')().B : undefined;
+  const netSrc = build.netInMain ? main : pinned(...build.net);
+  const net = moduleFactory(netSrc, ids.net)({
+    aPIw: {_: (_, v) => v}, WSqI: {_: state => { if (state.hasError) throw state.error; }},
+    [ids.localHost]: {f: 'local'}, [ids.wrapPromise]: {P: x => Promise.resolve(x)}
+  });
+  assert(main.includes(`authLoading:${ids.authVar}.isLoading,authMethod:${ids.authVar}.authMethod`) &&
+    main.includes(`requiresAuth:${ids.authVar}.requiresAuth`));
+  const speed = moduleFactory(main, ids.speed)({[ids.rules]: rules, [build.speed]: {Y: x => x}});
+  const errors = build.errors ? moduleFactory(main, ids.errors)().B : undefined;
   const ui = [], requests = [];
   for (const profile of layout.files.filter(p => p.localFast)) {
     const src = read(profile.file);
-    assert.equal(desktop.transform(src, profile, []).status, 'already-patched', 'Fast overlay missing: ' + profile.file);
-    if (profile.edits[0].kind === 'fast-ui') ui.push(moduleFactory(src, 'ipV4'));
-    else requests.push(['G4w3', 'vbdk', 'PAzX'].map(id => moduleFactory(src, id)));
+    const modelEdit = profile.edits.find(e => e.after.includes('__MODELS_JSON__'));
+    let models = [];
+    if (modelEdit) {
+      const [prefix, suffix] = modelEdit.after.split('__MODELS_JSON__');
+      const at = src.indexOf(prefix);
+      const end = at >= 0 ? src.indexOf(suffix, at + prefix.length) : -1;
+      assert(at >= 0 && end > at, 'Fast overlay missing: ' + profile.file);
+      models = JSON.parse(src.slice(at + prefix.length, end));
+    }
+    assert.equal(desktop.transform(src, profile, models, 'model-experience').status, 'already-patched', 'Fast overlay missing: ' + profile.file);
+    const specs = Array.isArray(profile.localFast) ? profile.localFast : [{kind: profile.edits[0].kind}];
+    for (const spec of specs) {
+      if (spec.kind === 'fast-ui') ui.push(moduleFactory(src, ids.ui));
+      else requests.push([ids.request, ids.tiers, ids.picker].map(id => moduleFactory(src, id)));
+    }
   }
-  assert.deepEqual([ui.length, requests.length], [6, build.requests]);
+  assert.deepEqual([ui.length, requests.length], [build.uiCount, build.requests]);
   return {build, rules, net, auth, speed, ui, requests, errors};
 }
 
@@ -121,12 +156,13 @@ function makeHost(bundle, state, options = {}) {
       assert.equal(value, requirements);
     }}
   };
+  const ids = bundle.build.ids;
   const deps = {
-    fo2r: {y: () => host, _: () => query}, h6fL: {t: () => view}, SPnB: {P: published},
-    eWgO: bundle.rules, mGK9: bundle.net, [bundle.build.requirements]: {G: async () => requirements, b: 'requirements'},
-    l2g8: bundle.speed, Biv6: {LW: preference}, Dgwo: {V: () => api}, N2rm: {i: 'local'},
-    wCOm: {i: async () => ({config}), Y: x => x}, FaT4: {B: bundle.errors, E: async fn => (await fn({})).data},
-    WFY2: {v: {error: msg => { throw Error(msg); }}}
+    [ids.query]: {y: () => host, _: () => query}, [ids.view]: {t: () => view}, [ids.published]: {P: published},
+    [ids.rules]: bundle.rules, [ids.net]: bundle.net, [bundle.build.requirements]: {G: async () => requirements, b: 'requirements'},
+    [ids.speed]: bundle.speed, [ids.preference]: {LW: preference}, [ids.api]: {V: () => api}, [ids.host]: {i: 'local'},
+    [ids.config]: {i: async () => ({config}), Y: x => x}, [ids.errors]: {B: bundle.errors, E: async fn => (await fn({})).data},
+    [ids.log]: {v: {error: msg => { throw Error(msg); }}}
   };
   const controls = bundle.ui.map(factory => {
     const cache = [];
@@ -134,9 +170,9 @@ function makeHost(bundle, state, options = {}) {
     return () => hook.B({hostId: host}).serviceTierAccess?.fast === true;
   });
   const paths = bundle.requests.map(([request, tiers, picker]) => {
-    const G4w3 = request(deps);
-    const vbdk = tiers({...deps, G4w3});
-    return {gate: () => G4w3.q(scope, host), picker: picker({...deps, G4w3, vbdk})};
+    const reqMod = request(deps);
+    const tierMod = tiers({...deps, [ids.request]: reqMod});
+    return {gate: () => reqMod.q(scope, host), picker: picker({...deps, [ids.request]: reqMod, [ids.tiers]: tierMod})};
   });
   return {view, query, session, pref, scope, controls, paths};
 }

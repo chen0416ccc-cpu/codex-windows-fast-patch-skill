@@ -2806,6 +2806,22 @@ function Get-SplitProxyProfile {
       PatchedHost = 'AD2A808DC5F477709DB7C2C6F54E652C9E180A536A9CF22B9A892EFCF06AED7F'
       Webview = '9F6CD9C0F31C900CBEE85DE924855C3113D7A8C804BF78C121C73514B9013F98'
     }
+    @{
+      Version = '26.1218.5643.0'
+      Original = '5D7779E69967ED7FCF49D9E276F945C6D4C3707A2F72F22C2717679D0FABE3A7'
+      Patched = '837D919FA8397E1C159E091CD3F911971FE7BB032FE159B8D418E8714573EB52'
+      OriginalHost = '3978AACC26C7746733AB57E823A90B71052679B8591133DB7B4FB721D8B37BB2'
+      PatchedHost = 'F7925D4D44EC508962C1C7D7044AB629813DA1CAEB97B5962FAF2229287A75AE'
+      Webview = '8C10B61CA4D181733D771F47C04F1880D4659AE285E549046A252BE86E689FB2'
+    }
+    @{
+      Version = '26.1218.6710.0'
+      Original = '989C8E9108B1CC6C60E794D6AB3269371A77A18E3CD2DE274294219B9E2B3475'
+      Patched = '17B13EDBB39046ED7B2E6AD11EBFD420503A5ABCD13DD507443FE2CDDD6E703D'
+      OriginalHost = '213E9F9D4ED7AEF6BE06B202E2744950180B738FC3E5D5F1F0E463C344FBC008'
+      PatchedHost = '18A9B63A88E54E24AAA932970487B223A623EFA809C5D23F4546D09A75398259'
+      Webview = '8E54ADC3B708EADDA820E26873107B793E1C56575CD3CF5752722A67459699F0'
+    }
   )
   $webview = Join-Path $AppRoot 'resources\webview.asar'
   $appHash = (Get-FileHash -LiteralPath (Join-Path $AppRoot 'resources\app.asar') -Algorithm SHA256 -ErrorAction Stop).Hash
@@ -3009,7 +3025,18 @@ function Invoke-PatchAppAsar {
     }
     if ($OnlyModelExperience) { Write-Log 'Model Experience Power slider result: already-open-native' }
     foreach ($asset in $modernReport.files) {
-      & $nodePath --check (Join-Path $extractDir $asset.file)
+      $assetPath = Join-Path $extractDir $asset.file
+      if ($asset.file -like 'webview/*' -and (Test-Path -LiteralPath (Join-Path $extractDir 'package.json') -PathType Leaf)) {
+        $syntaxCopy = Join-Path $WorkDir ('syntax-' + [guid]::NewGuid().ToString('N') + '.mjs')
+        try {
+          Copy-Item -LiteralPath $assetPath -Destination $syntaxCopy -Force
+          & $nodePath --check $syntaxCopy
+        } finally {
+          if (Test-Path -LiteralPath $syntaxCopy) { Remove-Item -LiteralPath $syntaxCopy -Force }
+        }
+      } else {
+        & $nodePath --check $assetPath
+      }
       if ($LASTEXITCODE -ne 0) { Fail "$modernScopeName asset syntax failed: $($asset.file)" }
     }
     if ($DryRun) {
@@ -3278,7 +3305,18 @@ function Invoke-PatchAppAsar {
     }
     Write-Log 'Windows CUA surface patch result: already-open-native-windows'
     foreach ($asset in $modernReport.files) {
-      & $nodePath --check (Join-Path $extractDir $asset.file)
+      $assetPath = Join-Path $extractDir $asset.file
+      if ($asset.file -like 'webview/*' -and (Test-Path -LiteralPath (Join-Path $extractDir 'package.json') -PathType Leaf)) {
+        $syntaxCopy = Join-Path $WorkDir ('syntax-' + [guid]::NewGuid().ToString('N') + '.mjs')
+        try {
+          Copy-Item -LiteralPath $assetPath -Destination $syntaxCopy -Force
+          & $nodePath --check $syntaxCopy
+        } finally {
+          if (Test-Path -LiteralPath $syntaxCopy) { Remove-Item -LiteralPath $syntaxCopy -Force }
+        }
+      } else {
+        & $nodePath --check $assetPath
+      }
       if ($LASTEXITCODE -ne 0) { Fail "Pinned desktop asset syntax failed: $($asset.file)" }
     }
     # A combined preview must exercise the second transform on the actual
@@ -3660,11 +3698,15 @@ function Patch-ChromePluginWindowsRegistryParsing {
   }
 
   $nativeHostPath = Join-Path $chromePluginRoot 'scripts\check-native-host-manifest.js'
+  $diagnosticsPath = Join-Path $chromePluginRoot 'scripts\chromium-browser-diagnostics.mjs'
   if (Test-Path -LiteralPath $nativeHostPath -PathType Leaf) {
     $nativeOld = 'if (match && match[1] === valueName) return stripRegistryString(match[2]);'
     $nativeNew = 'if (match && (valueName === "(Default)" || match[1] === valueName)) return stripRegistryString(match[2]);'
     $nativeContent = [System.IO.File]::ReadAllText($nativeHostPath, [System.Text.UTF8Encoding]::new($false))
-    if (-not $nativeContent.Contains($nativeNew)) {
+    $nativeLocalizedSupported = $nativeContent.Contains('parseWindowsNativeHostRegistryPath(output, registryKey)') -and
+      (Test-Path -LiteralPath $diagnosticsPath -PathType Leaf) -and
+      ([System.IO.File]::ReadAllText($diagnosticsPath, [System.Text.UTF8Encoding]::new($false))).Contains('export function parseWindowsNativeHostRegistryPath(output, registryKey)')
+    if (-not $nativeContent.Contains($nativeNew) -and -not $nativeLocalizedSupported) {
       if ($nativeContent.Contains($nativeOld)) {
         [System.IO.File]::WriteAllText($nativeHostPath, $nativeContent.Replace($nativeOld, $nativeNew), [System.Text.UTF8Encoding]::new($false))
         $changed = $true

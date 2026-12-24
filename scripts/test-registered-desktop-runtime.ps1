@@ -125,8 +125,15 @@ try {
   Assert ((Resolve-DesktopProbeNode $paths.Node) -eq $paths.Node) 'A broken external Node must not hide package Node'
 } finally { $env:PATH = $savedPath }
 Assert ((Get-DesktopFastReplayRequests '26.1212.4238.1') -eq 4) '4238 retains four request paths'
+Assert ((Get-DesktopFastReplayUi '26.1212.4238.1') -eq 6) '4238 retains six UI paths'
 foreach ($v in @('26.1215.4371.0','26.1215.5372.1','26.1215.8310.1','26.1215.9514.2')) {
   Assert ((Get-DesktopFastReplayRequests $v) -eq 7) "Seven request paths required for $v"
+  Assert ((Get-DesktopFastReplayUi $v) -eq 6) "Six UI paths required for $v"
+}
+foreach ($v in @('26.1218.5643.1','26.1218.6710.1')) {
+  Assert ((Get-DesktopFastReplayRequests $v) -eq 1) "$v consolidates to one request path"
+  Assert ((Get-DesktopFastReplayUi $v) -eq 1) "$v consolidates to one UI path"
 }
 Assert ((Get-DesktopFastReplayRequests '1.2.3.4') -eq 0) 'Unrelated releases have no inferred replay'
+Assert ((Get-DesktopFastReplayUi '1.2.3.4') -eq 0) 'Unrelated releases have no inferred UI replay'
 Write-Output "Registered Desktop runtime tests passed: $script:checks checks"
