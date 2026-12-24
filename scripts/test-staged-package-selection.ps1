@@ -165,6 +165,49 @@ try {
       New-PackageUserInfo -Sid 'S-1-5-21-999-888-777-666' -InstallState 'Installed'
     )
   )
+  . (Join-Path $scriptRoot 'lib\appx-launch.ps1')
+  . (Join-Path $scriptRoot 'lib\repair-source.ps1')
+  function Get-AppxPackageManifest { param($Package)
+    @{ Package = @{ Applications = @{ Application = @{ Id = 'App'; Executable = 'app\Codex.exe' } } } }
+  }
+  function Assert-SourceRefused([string]$Reason) {
+    try { Assert-RepairSourceUnchanged $registered $currentUserSid $fingerprint }
+    catch { if ($_.Exception.Message -match $Reason) { return }; throw }
+    throw "Expected repair source refusal: $Reason"
+  }
+  $registered = $script:CurrentPackages[0]
+  $registered | Add-Member NoteProperty PackageFamilyName 'OpenAI.Codex_fixture'
+  $registered | Add-Member NoteProperty Status 'Ok'
+  $core = Join-Path $oldRoot 'app\resources\codex.exe'
+  [IO.File]::WriteAllText($core, 'fixture')
+  $fingerprint = Get-RepairSourceFingerprint $registered
+  $registrations = $script:AllUserPackages
+  Assert-SourceRefused 'newer Desktop package'
+  foreach ($state in @('Installed', 'Staged')) {
+    $script:AllUserPackages = @(New-PackageRecord '26.810.4967.0' $newRoot @(
+      New-PackageUserInfo $currentUserSid $state
+    ))
+    Assert-SourceRefused 'newer Desktop package'
+  }
+  $script:AllUserPackages = @($registrations[0], $registrations[2])
+  Assert-RepairSourceUnchanged $registered $currentUserSid $fingerprint
+  $webview = Join-Path $oldRoot 'app\resources\webview.asar'
+  [IO.File]::WriteAllText($webview, 'fixture')
+  Assert-SourceRefused 'contents changed'
+  $fingerprint = Get-RepairSourceFingerprint $registered
+  Assert-RepairSourceUnchanged $registered $currentUserSid $fingerprint
+  foreach ($file in @($core, $webview, (Join-Path $oldRoot 'app\Codex.exe'), (Join-Path $oldRoot 'app\resources\app.asar'))) {
+    [IO.File]::WriteAllText($file, 'changed')
+    Assert-SourceRefused 'contents changed'
+    [IO.File]::WriteAllText($file, 'fixture')
+  }
+  $registered.PackageFullName += '-changed'
+  Assert-SourceRefused 'contents changed'
+  $registered.PackageFullName = $registrations[0].PackageFullName
+  $script:AllUsersQueryFails = $true
+  Assert-SourceRefused 'all-users query unavailable'
+  $script:AllUserPackages = $registrations
+  Write-Output 'Repair source checks passed for single/split archives, file drift and staged registrations'
   $script:AllUsersQueryFails = $false
   $AppPath = $null
   Assert-PathEqual `

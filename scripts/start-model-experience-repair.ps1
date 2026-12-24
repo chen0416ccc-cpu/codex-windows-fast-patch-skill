@@ -14,6 +14,7 @@ $runner = Join-Path $PSScriptRoot 'repatch-model-experience-recoverable.ps1'
 . (Join-Path $PSScriptRoot 'lib\repair-storage.ps1')
 . (Join-Path $PSScriptRoot 'lib\post-update-readiness.ps1')
 . (Join-Path $PSScriptRoot 'lib\appx-launch.ps1')
+. (Join-Path $PSScriptRoot 'lib\repair-source.ps1')
 
 function Assert-LocalDirectory {
   param([string]$Path, [switch]$Create)
@@ -101,6 +102,7 @@ $payload = [ordered]@{
   ExpectedUserSid = $sid
   ExpectedSessionId = $sessionId
   ExpectedPackageFullName = $package.PackageFullName
+  ExpectedSourceFingerprint = Get-RepairSourceFingerprint -Package $package
   ResumePreparedBuild = [bool]$ResumePreparedBuild
   PreparedTranscriptPath = if ($ResumePreparedBuild) { $PreparedTranscriptPath } else { $null }
   CustomModels = @($CustomModels)
@@ -118,6 +120,7 @@ $payload = $payloadJson | ConvertFrom-Json
   -ExpectedUserSid $payload.ExpectedUserSid `
   -ExpectedSessionId ([int]$payload.ExpectedSessionId) `
   -ExpectedPackageFullName $payload.ExpectedPackageFullName `
+  -ExpectedSourceFingerprint $payload.ExpectedSourceFingerprint `
   -ResumePreparedBuild:([bool]$payload.ResumePreparedBuild) `
   -PreparedTranscriptPath $payload.PreparedTranscriptPath `
   -CustomModels @($payload.CustomModels)

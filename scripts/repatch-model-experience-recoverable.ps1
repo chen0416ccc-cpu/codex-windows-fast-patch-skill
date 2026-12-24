@@ -10,7 +10,8 @@ param(
   [string[]]$CustomModels = @('gpt-6-astra', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'),
   [switch]$WithProviderRouting,
   [switch]$KeepArtifacts,
-  [string]$DataRoot
+  [string]$DataRoot,
+  [ValidatePattern('^[0-9A-F]{64}$')][string]$ExpectedSourceFingerprint
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,7 @@ $script:RepairLogRoot = $storage.LogRoot
 . (Join-Path $PSScriptRoot 'lib\msix-payload.ps1')
 . (Join-Path $PSScriptRoot 'lib\repair-deployment-state.ps1')
 . (Join-Path $PSScriptRoot 'lib\appx-launch.ps1')
+. (Join-Path $PSScriptRoot 'lib\repair-source.ps1')
 . (Join-Path $PSScriptRoot 'lib\registered-desktop-runtime.ps1')
 $patcher = Join-Path $PSScriptRoot 'patch_codex_fast_mode_windows_msix.ps1'
 $script:TranscriptStarted = $false
@@ -739,6 +741,16 @@ try {
   Assert-MsixExternalExecutor $package
   Write-Log "installer identity verified: $identity"
   Write-Log "source package verified: $($package.PackageFullName)"
+  if (-not $ExpectedSourceFingerprint) {
+    # Direct worker invocations still bind the package across preparation.
+    $ExpectedSourceFingerprint = Get-RepairSourceFingerprint $package
+  }
+  if ($ResumePreparedBuild -and $preparedPatchText -match '(?m)^\[model-experience-repair\] source fingerprint: ([A-F0-9]{64})\r?$' -and
+      $Matches[1] -cne $ExpectedSourceFingerprint) {
+    throw 'Prepared build belongs to different Desktop source files.'
+  }
+  Assert-RepairSourceUnchanged $package $identitySid $ExpectedSourceFingerprint
+  Write-Log "source fingerprint: $ExpectedSourceFingerprint"
   $script:RepairStatePath = $transcriptFullPath + '.state.json'
   if (Test-Path -LiteralPath $script:RepairStatePath) { throw 'Deployment state already exists; refusing to overwrite another attempt.' }
   $script:RepairDeploymentState = New-RepairDeploymentState -SourcePackage $package -InstallerProcess (Get-Process -Id $PID) `
@@ -888,6 +900,7 @@ try {
   # Repair the extracted source runtime before the transaction closes Desktop.
   # Post-launch strict verification independently checks the selected runtime.
   Initialize-CuaRuntimeProxy
+  Assert-RepairSourceUnchanged (Get-CodexPackage) $identitySid $ExpectedSourceFingerprint
 
   $script:RepairDeploymentState.recoveryPackageFullName = ([string]$package.PackageFullName).Replace("_$($package.Version)_", "_${recoveryVersion}_")
   $script:RepairDeploymentState.stage = 'deploying'

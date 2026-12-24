@@ -31,7 +31,8 @@ If an authorized Windows screenshot shows another app while the target's accessi
 - The install log launches the patched Desktop package through its AppUserModelId, avoiding direct-executable access failures under `WindowsApps`.
 - The manifest-declared Codex Desktop process stays alive from the installed package, currently `...\app\ChatGPT.exe` on newer builds and `...\app\Codex.exe` on older builds.
 - Fast Mode verification reaches `/v1/responses` and logs `request wire service_tier=priority`; `/v1/models` probes alone do not pass verification. When the app-server fallback is used, it also logs `thread/start serviceTier=priority`.
-- For 4238, 4371, 5372, 8310 and 9514 require the [Desktop Fast replay](desktop-profiles.md#desktop-fast-replay). Record the configured model (`configuredModel`, `configuredServiceTiers`, `configuredSupportsPriority`, `configuredExplicitFast`) separately from the priority-capable `replayModel` used for Fast UI/request evidence.
+- For recoverable repairs, compare the registered source package, manifest launcher, core and present ASAR files at launch, before preparation and before deployment. If the source changes or the elevated worker finds a newer current-user or SYSTEM-staged package, review the new build before retrying.
+- For 4238, 4371, 5372, 8310, 9514, 5643 and 6710 require the [Desktop Fast replay](desktop-profiles.md#desktop-fast-replay). Record the configured model (`configuredModel`, `configuredServiceTiers`, `configuredSupportsPriority`, `configuredExplicitFast`) separately from the priority-capable `replayModel` used for Fast UI/request evidence.
 - The patch log includes `fast-mode UI patch result` and `locale i18n patch result`, each either `patched` or `already-patched`.
 - The patch log includes `custom models patch result`, and the patched model filter contains all configured custom model IDs.
 

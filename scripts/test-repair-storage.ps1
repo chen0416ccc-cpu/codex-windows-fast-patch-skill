@@ -82,12 +82,22 @@ try {
   $fixture = Join-Path $root 'launcher'
   New-Item -ItemType Directory -Path (Join-Path $fixture 'lib') | Out-Null
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'start-model-experience-repair.ps1') -Destination $fixture
-  foreach ($name in @('repair-storage.ps1', 'appx-launch.ps1')) {
+  foreach ($name in @('repair-storage.ps1', 'appx-launch.ps1', 'repair-source.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "lib\$name") -Destination (Join-Path $fixture 'lib')
   }
   [IO.File]::WriteAllText((Join-Path $fixture 'lib\post-update-readiness.ps1'), 'function Get-PostUpdateTransaction { param($LogRoot,$StatusScript) return $null }')
   [IO.File]::WriteAllText((Join-Path $fixture 'repatch-model-experience-recoverable.ps1'), 'throw "Fixture must never deploy"')
-  function Get-AppxPackage { param($Name) [pscustomobject]@{ Version = [version]'1.2.3.0'; PackageFullName = 'OpenAI.Codex_1.2.3.0_x64__fixture' } }
+  $null = New-Item -ItemType Directory -Path (Join-Path $fixture 'app\resources')
+  foreach ($file in @('app\ChatGPT.exe', 'app\resources\app.asar', 'app\resources\codex.exe')) {
+    [IO.File]::WriteAllText((Join-Path $fixture $file), 'fixture')
+  }
+  function Get-AppxPackage { param($Name)
+    [pscustomobject]@{ Version = [version]'1.2.3.0'; PackageFullName = 'OpenAI.Codex_1.2.3.0_x64__fixture'
+      InstallLocation = $fixture; PackageFamilyName = 'OpenAI.Codex_fixture' }
+  }
+  function Get-AppxPackageManifest { param($Package)
+    @{ Package = @{ Applications = @{ Application = @{ Id = 'App'; Executable = 'app\ChatGPT.exe' } } } }
+  }
   $fresh = Join-Path $root 'whatif-new-root'
   & (Join-Path $fixture 'start-model-experience-repair.ps1') -DataRoot $fresh -CustomModels @('fixture-model') -WhatIf | Out-Null
   Assert (-not (Test-Path -LiteralPath $fresh)) 'WhatIf must neither create data roots nor launch an installer'
@@ -100,6 +110,7 @@ try {
     -PreparedTranscriptPath $preparedTranscript -CustomModels @('fixture-model') -WhatIf | Out-Null
   Assert (-not (Test-Path -LiteralPath $fresh)) 'resume must stay on the original drive even when the environment override has changed'
   Remove-Item function:\Get-AppxPackage
+  Remove-Item function:\Get-AppxPackageManifest
 } finally {
   $env:CODEX_WINDOWS_REPAIR_DATA_ROOT = $oldOverride
   $full = [IO.Path]::GetFullPath($root)
