@@ -58,7 +58,7 @@ function examine(root, references = desktop.layouts()) {
       try {
         if (kind === 'provider') {
           const state = routing.transform(p, bytes);
-          if (state.patched || state.stale || state.prior) return null;
+          if (state.patched || state.stale || state.prior || p.sharedDesktop) return null;
         } else {
           const original = desktop.restore(bytes.toString('utf8'), layout.files.find(t => t.file === p.file) || p);
           if (sha(original) === expected && (!p.witnesses || p.witnesses.every(w => original.includes(w)))) return null;
@@ -80,9 +80,10 @@ function examine(root, references = desktop.layouts()) {
     return {matched: items.length - differences.length, total: items.length, differences};
   };
   const targets = compare(layout.files, 'desktop'), native = compare(layout.native, 'native');
-  const provider = compare(routing.profiles, 'provider');
+  const modules = routing.profilesForVersion(layout.version);
+  const provider = compare(modules, 'provider');
   if (!provider.differences.length) {
-    const states = routing.profiles.map(p => routing.transform(p, read(p.file).bytes));
+    const states = modules.map(p => routing.transform(p, read(p.file).bytes));
     provider.generation = routing.classify(states) || 'mixed';
   }
   const chrome = path.join(root, 'plugins/openai-bundled/plugins/chrome');

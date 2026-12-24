@@ -7,20 +7,15 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { readHeader, rebuildAsar } = require('./repack-project-archive-asar.cjs');
-const { createProviderRouter } = require('./provider-routing-runtime.cjs');
-const { routingRequest, createRoutingView } = require('./provider-routing-ui.cjs');
-const { verifySelection, refreshProviders, createProviderFooter } = require('./provider-routing-menu.cjs');
+const { routingRequest } = require('./provider-routing-ui.cjs');
+const { refreshProviders, createProviderFooter } = require('./provider-routing-menu.cjs');
 const { createThreadMenu } = require('./provider-routing-thread-menu.cjs');
 const { createSideMenu } = require('./provider-routing-side-menu.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-const code = fn => '(' + fn.toString().replace(/\r\n/g, '\n') + ')';
-const view = code(createRoutingView) + '(' + code(routingRequest) + ')';
-const swapIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5h14m-3.5-3.5L17 6.5 13.5 10M17 13.5H3M6.5 10 3 13.5 6.5 17"/></svg>';
+const { code, swapIcon, settingsPrefix, bridgeEdits, markedEdits } = require('./provider-routing-shared.cjs');
+const routing6710 = require('./provider-6710.cjs');
 const settings = 'function ej(e){let t,s,l,x,j,v,_,C,S,A,N,E,L,q,D,W,F,G,B=(0,n.c)(97)';
 const menu = 'null!=e_&&ee.push(e_);let eL=function(e,{isOrbit:t,isArchived:n})';
-const bridge = 'this.clientRequestQueue=new u6({prepareDesktopRequest:this.options.prepareDesktopRequest,prepareRequest:e=>';
-const internal = 'let n=this.options.prepareDesktopRequest?.(e,!1);';
-const response = 'deliverResponse(e,t){var r,n;let i=Date.now(),s=uV(e.id);';
 const choose = 'await O.W(H,U,[{keyPath:"model_provider",value:e,mergeStrategy:"replace"}],f.Q(eC.layers))';
 const footer = 'function t4(e){let t,n,r,o,s,i,c,u,d,p,h,m,x,w,y,v,I,b,k,A,C,j=(0,l.c)(84)';
 function sideProfile(file, digest, v7, v8, loader, mapping) {
@@ -40,15 +35,7 @@ const profiles = [
     v2: 'aea5dc1880737f05476f3cb97bb889587fa7ed3fbfee03e3d68623bca12e0e7a',
     legacy: '64006e284aef785281977491c3c61f479e7d05426c29fff60d210d1bca2b2ba8',
     archive: 'app.asar', file: '.vite/build/app-server-host.js', digest: '6914b5e2925dc216a7c27107c539e025217f12467625d840fd693fdd8b103324',
-    edits: [
-      [bridge, 'this.cwfpRouting=' + code(createProviderRouter) + '(this);' +
-        'this.clientRequestQueue=new u6({prepareDesktopRequest:(e,t)=>{const native=this.options.prepareDesktopRequest?.(e,t);' +
-        'if(!this.cwfpRouting.interested(e))return native;const alive=this.captureRequestLifetime();' +
-        'return Promise.resolve(native??e).then(req=>(alive(),this.cwfpRouting.prepare(req))).then(req=>(alive(),req))},prepareRequest:e=>'],
-      [internal, internal + 'if(!t?.cwfpRoutingInternal&&this.cwfpRouting.interested(e)){const alive=this.captureRequestLifetime();' +
-        'return Promise.resolve(n??e).then(req=>(alive(),this.cwfpRouting.prepare(req))).then(req=>(alive(),this.dispatchInternalRequest(req,t)))}'],
-      [response, response + 'e=this.cwfpRouting.decorate(e);']
-    ]
+    edits: bridgeEdits('u6', 'uV')
   },
   {
     version: 'v10', v8: 'd751a9785b1a489682b50924c2f8b756553dd815dba5696de36f22328f5b673e',
@@ -58,13 +45,7 @@ const profiles = [
     legacy: 'ecbd3ae700e0f549d3b31c006c4ea477b8d19bde7bfde38a6b3115d3a7dadd5d',
     archive: 'webview.asar', file: 'webview/assets/async/269965.804e27143d.js', digest: 'aac3c7523ecdf83f65c94fc64d7271bbf69b9ebae36cc6b10264ed93cc615f99',
     edits: [
-      [settings, 'const cwfpSettings=' + view + ',cwfpVerify=' + code(verifySelection) +
-        ',cwfpRefresh=' + code(refreshProviders) + ',cwfpRequest=' + code(routingRequest) + ';' +
-        'function CwfpControls(props){return cwfpSettings.policyPanel(props,c)}' +
-        'function CwfpPolicy(props){const [revision,change]=c.useState(0);c.useEffect(()=>{' +
-        'const update=()=>change(n=>n+1);window.addEventListener("cwfp-provider-state-change",update);' +
-        'return()=>window.removeEventListener("cwfp-provider-state-change",update)},[]);' +
-        'return (0,a.jsx)(CwfpControls,props,revision)}' + settings],
+      [settings, settingsPrefix + settings],
       ['onRestart:E,onTest:L,children:[D,W,F]', 'onRestart:E,onTest:L,children:[U===w.f?(0,a.jsx)(CwfpPolicy,' +
         '{client:H.get(T.u,U),managed:eA||es,selected:eu,restart:ey,gateways:x,refresh:()=>cwfpRefresh(X,U)}):null,D,W,F]'],
       // Read the current state inside the memoized callback, without
@@ -128,8 +109,7 @@ function transform(profile, bytes) {
   const original = bytes.toString('utf8');
   // Each module has its own history. The settings and footer stayed at v4 until v7.
   const version = profile.version;
-  const edits = profile.edits.map(([old, value], index) =>
-    [old, '/*cwfp-routing-' + version + '-' + index + '*/' + value + '/*cwfp-end-' + index + '*/']);
+  const edits = markedEdits(profile);
   const digest = hash(bytes);
   const markedCurrent = original.includes('/*cwfp-routing-' + version + '-');
   const markedV9 = version === 'v10' && original.includes('/*cwfp-routing-v9-');
@@ -174,7 +154,12 @@ function transform(profile, bytes) {
   // Every marked build must restore to the pinned original module before it
   // can be accepted. This rejects changes outside the injected boundaries
   // even when the current patch markers and injected text are intact.
-  assert.equal(hash(source), profile.digest, 'Unsupported provider routing build or modified module: ' + profile.file);
+  // Desktop and routing can both edit the 6710 model chunk. Verify the
+  // underlying stock bytes without stripping Desktop edits from the output.
+  if (profile.sharedDesktop) assert(!stale, 'Unrecognized shared routing change');
+  const recovered = profile.sharedDesktop
+    ? require('./patch-desktop-261029.cjs').restore(source, profile.sharedDesktop) : source;
+  assert.equal(hash(recovered), profile.digest, 'Unsupported provider routing build or modified module: ' + profile.file);
   if (current) source = original;
   else for (const [old, value] of edits) source = once(source, old, value);
   const type = profile.archive === 'webview.asar' ? 'module' : 'commonjs';
@@ -226,23 +211,46 @@ function routingLayout(app) {
   try {
     const {files} = readHeader(fd);
     const candidates = desktop.layouts()
-      .map(l => ({version: l.version, model: l.files.find(p => p.edits.some(e => e.kind === 'custom-models'))}))
+      .map(layout => ({layout, model: layout.files.find(p => p.edits.some(e => e.kind === 'custom-models'))}))
       .filter(p => files.has(p.model.file));
     assert.equal(candidates.length, 1, 'Review the tab strip using inspect-desktop-compatibility.cjs');
-    const [{version, model}] = candidates;
-    assert(desktop.routingLayouts.some(r => r.version === version), 'Check the routing modules and tab strip for this layout');
-    desktop.restore(readEntry(webview, model.file).toString('utf8'), model);
+    const [{layout, model}] = candidates;
+    const {version} = layout;
+    if (version === routing6710.version) {
+      // The consolidated bundle also carries the ordinary conversation menu.
+      // Verify the whole layout, including the pinned sidebar and tab strip.
+      for (const profile of layout.files) {
+        const archive = profile.file.startsWith('webview/') ? webview : app;
+        const content = readEntry(archive, profile.file).toString('utf8');
+        desktop.restore(content, profile);
+        if (profile.file === model.file) {
+          assert(content.includes('oHIl:(function(e,t,n){n.d(t,{w:()=>S,B:()=>w})'));
+          assert(content.includes('function w({scope:e,controller:t,onBeginRename:r,tab:a,placement:l="tab-strip"'));
+        }
+        if (profile.edits.some(e => e.kind === 'browser-pane')) assert(content.includes('fw=n("oHIl")'));
+      }
+    } else {
+      assert(desktop.routingLayouts.some(r => r.version === version), 'Check the routing modules and tab strip for this layout');
+      desktop.restore(readEntry(webview, model.file).toString('utf8'), model);
+    }
     return {profile: version, tabs: model.file};
   } finally { fs.closeSync(fd); }
+}
+
+// Diagnostics can compare other builds with the older reference. Only
+// routingLayout authorizes selection of a supported layout for patching.
+function profilesForVersion(version) {
+  return version === routing6710.version ? routing6710.profiles : profiles;
 }
 
 function inspect(app) {
   assert.equal(path.basename(app), 'app.asar');
   const root = path.dirname(fs.realpathSync(app));
-  const plan = profiles.map(p => ({ ...p, ...transform(p, readEntry(path.join(root, p.archive), p.file)) }));
+  const layout = routingLayout(app);
+  const plan = profilesForVersion(layout.profile).map(p => ({ ...p, ...transform(p, readEntry(path.join(root, p.archive), p.file)) }));
   const from = classify(plan);
   assert(from, 'Mixed patched and unpatched modules');
-  return {...routingLayout(app), from, plan, root};
+  return {...layout, from, plan, root};
 }
 
 function patch(app, destination, expected) {
@@ -272,7 +280,7 @@ function patch(app, destination, expected) {
   return { status: 'patched', profile, from, archives };
 }
 
-module.exports = { profiles, transform, classify, readEntry, inspect, routingLayout, patch };
+module.exports = { profiles, profilesForVersion, transform, classify, readEntry, inspect, routingLayout, patch };
 if (require.main === module) {
   const args = process.argv.slice(2);
   if (args[0] === '--inspect') {

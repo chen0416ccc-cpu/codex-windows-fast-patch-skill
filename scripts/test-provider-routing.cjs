@@ -7,12 +7,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { randomUUID } = require('node:crypto');
-const { profiles, transform, readEntry } = require('./patch-provider-routing.cjs');
+const { profiles, profilesForVersion, transform, readEntry } = require('./patch-provider-routing.cjs');
 const { createRoutingView, routingRequest } = require('./provider-routing-ui.cjs');
 
-function installFixture(host) {
-  const [[, queue], [, internal], [, response]] = profiles[0].edits;
-  const install = new Function('require', 'u6', 'uV', queue + 'e});Object.assign(this,{' +
+function installFixture(host, modern = false) {
+  const [bridge] = modern ? profilesForVersion('26.1218.6710.0') : profiles;
+  const [[, queue], [, internal], [, response]] = bridge.edits;
+  const install = new Function('require', modern ? 'dU' : 'u6', modern ? 'dA' : 'uV', queue + 'e});Object.assign(this,{' +
     'sendInternalRequest(e,t){' + internal +
     'return n?n.then(r=>this.dispatchInternalRequest(r,t)):this.dispatchInternalRequest(e,t)},' +
     response + 'return e}});');
@@ -22,18 +23,22 @@ function installFixture(host) {
 // in the supported desktop build with synthetic data only.
 function desktopSerializer(archive) {
   const source = readEntry(archive, profiles[0].file).toString('utf8');
-  const start = source.indexOf('19821(e,t,r){"use strict";let n,i=Symbol("workers-module");');
+  const signature = '(e,t,r){"use strict";let n,i=Symbol("workers-module");';
+  const modern = source.includes('15419' + signature);
+  const id = modern ? '15419' : '19821';
+  const start = source.indexOf(id + signature);
   assert(start > 0);
   const length = source.slice(start).search(/\},[0-9]{2,6}\(e,t,r\)\{/);
   assert(length > 0);
   const moduleText = source.slice(start, start + length + 1);
   const digest = require('node:crypto').createHash('sha256').update(moduleText).digest('hex');
-  assert.equal(digest, '93e2eabdc8fe6419540aefe07670e9955f404febaf24a70810fd0fc37515c4f7');
+  assert.equal(digest, modern ? 'fc971e6bc614027bb27d92b87efd0f2c0827a694a6d967cf4de82e9f05d70964' :
+    '93e2eabdc8fe6419540aefe07670e9955f404febaf24a70810fd0fc37515c4f7');
   const wire = {};
-  new Function('return ({' + moduleText + '})[19821]')()({}, wire, { d(t, _, exports) { Object.assign(t, exports); } });
+  new Function('return ({' + moduleText + '})[' + id + ']')()({}, wire, { d(t, _, exports) { Object.assign(t, exports); } });
   const testRow = Object.assign(Object.create(null), { original: 'a', mode: 'inherit', provider: null });
   assert.throws(() => wire.l({ route: testRow }), /Cannot serialize value/);
-  return wire.l;
+  return { serialize: wire.l, modern };
 }
 function assertWireData(value) {
   if (value == null || typeof value !== 'object') return;
@@ -41,7 +46,7 @@ function assertWireData(value) {
     'Desktop RPC requires plain objects and arrays');
   for (const nested of Object.values(value)) assertWireData(nested);
 }
-async function exercise(home, serialize) {
+async function exercise(home, { serialize, modern }) {
   const id = randomUUID();
   const rollout = path.join(home, 'rollout-' + id + '.jsonl');
   const db = new DatabaseSync(path.join(home, 'state_5.sqlite'));
@@ -128,7 +133,7 @@ async function exercise(home, serialize) {
       return host.deliverResponse({ id: e.id, result });
     }
   };
-  installFixture(host);
+  installFixture(host, modern);
   let seq = 0;
   const req = (method, params) => ({ method, params, id: ++seq });
   const internal = async (method, params) => (await host.sendInternalRequest(req(method, params))).result;
@@ -555,9 +560,9 @@ async function main() {
   assert(process.argv[2], 'Provide a scratch directory');
   for (const p of profiles) assert.throws(() => transform(p, Buffer.from('unknown build')), /Unsupported/);
   const home = fs.mkdtempSync(path.join(path.resolve(process.argv[2]), 'router-fixture-'));
-  const serialize = process.argv[3] ? desktopSerializer(path.resolve(process.argv[3])) : null;
-  await exercise(home, serialize);
-  if (serialize) console.log('PASS Desktop RPC serialization for read, follow, pin, reopen, original and restore');
+  const fixture = process.argv[3] ? desktopSerializer(path.resolve(process.argv[3])) : {};
+  await exercise(home, fixture);
+  if (fixture.serialize) console.log('PASS Desktop RPC serialization for read, follow, pin, reopen, original and restore');
 }
 module.exports = { installFixture, desktopSerializer, assertWireData };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

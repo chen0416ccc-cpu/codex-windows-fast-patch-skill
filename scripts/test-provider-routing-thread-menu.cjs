@@ -2,11 +2,11 @@
 
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { profiles, transform, classify, readEntry } = require('./patch-provider-routing.cjs');
+const { inspect, readEntry } = require('./patch-provider-routing.cjs');
 
 // Exercise the installed tab strip, summary and pinned sidebar adapters on
 // synthetic state. Only run the narrowly hashed snippets from this build.
-function sideSurfaces(archive, mod, scope, summary) {
+function sideSurfaces(archive, mod, scope, summary, { tabs: tabPath, modern }) {
   const read = file => readEntry(path.join(path.dirname(archive), 'webview.asar'), 'webview/assets/async/' + file).toString();
   const part = (text, left, right, digest) => {
     const i = text.indexOf(left), j = text.indexOf(right, i);
@@ -15,20 +15,36 @@ function sideSurfaces(archive, mod, scope, summary) {
     assert.equal(require('node:crypto').createHash('sha256').update(body).digest('hex'), digest);
     return body;
   };
-  const tabs = read(path.basename(require('./patch-provider-routing.cjs').routingLayout(archive).tabs));
-  const pins = read('542412.b1f606efa5.js');
-  assert(pins.includes('h6=n("zwGh")') && tabs.includes('zwGh:(function(e,t,n){n.d(t,{w:()=>O,B:()=>S})'));
-  assert(summary.includes('r6=n("hy81")'));
-  const menu = part(tabs, 'function S({scope:e,controller:t,onBeginRename:r,tab:a,placement:o="tab-strip"', 'let O=l.Y({pin:',
-    '116e29425984cc05cd1e842b3360ab2d220f1211c8de50773e53f0cfbc8e77dd');
-  const tabItems = part(read('272254.713eec41b3.js'), 'getContextMenuItems:(e,{content:t},{tab:a})=>{if("side-conversation"', ',getId:',
-    '4a9635c751b61d02847436d0e2ed13d67e85924a2946737a3ce11f321130a8e6');
-  const row = part(summary, 'getMenuItems:()=>r6.getSideChatContextMenuItems(m,u.key,d)', '}',
-    'd799729097f64c036972fe363ac158e9ee1e67013af0656db9b25b008e0a8146');
-  const pinItems = part(pins, 'd=async()=>{et();let e=await function(e,t,n){let a=e.get(fe.J,t)', ',R[6]=ea',
-    'f58d14c30223af25944425ebe99d4b123b8bab5bb85830d854f4a7d9b2a58d83');
-  const loader = id => { assert.equal(id, 'hy81'); return mod; };
-  loader.e = async id => assert.equal(id, 601050);
+  const tabs = read(path.basename(tabPath));
+  let menu, tabItems, row, pinItems;
+  if (modern) {
+    const pins = read('116919.3829c8d0e6.js');
+    assert(pins.includes('fw=n("oHIl")') && tabs.includes('oHIl:(function(e,t,n){n.d(t,{w:()=>S,B:()=>w})'));
+    assert(summary.includes('rZ=n("yC4g")'));
+    menu = part(tabs,'function w({scope:e,controller:t,onBeginRename:r,tab:a,placement:l="tab-strip"', 'let S=s.Y({pin:',
+      'cf9704ba13eef5f054b996d4f45f469979a9f8a0073148641ab12e183ca3f6eb');
+    [tabItems] = ['17572.9df7305e94.js', '441098.820c0a34fc.js', '750220.4b3620f90d.js', '856776.c181ec9765.js'].map(name =>
+      part(read(name), 'getContextMenuItems:(e,{content:t},{tab:r})=>{if("side-conversation"', ',getId:',
+      'd096104d710310b1c343381d17d6507ef6750dbd326ecb42d8fb673fa89da98a'));
+    row = part(summary,'getMenuItems:()=>rZ.getSideChatContextMenuItems(m,u.key,d)', '}',
+      '96b7aa65c481294ba4271d142c41424522a61d24fd7a75dfff2e07466322b844');
+    pinItems = part(pins,'l=async()=>(ea(),async function(e,t,n,a){let r=await function(e,t,n)', ',L[6]=ei',
+      'f1395adf3d20ab7b8f4556e61cfd8106866d437324caff12c9d126afd60a8b03');
+  } else {
+    const pins = read('542412.b1f606efa5.js');
+    assert(pins.includes('h6=n("zwGh")') && tabs.includes('zwGh:(function(e,t,n){n.d(t,{w:()=>O,B:()=>S})'));
+    assert(summary.includes('r6=n("hy81")'));
+    menu = part(tabs, 'function S({scope:e,controller:t,onBeginRename:r,tab:a,placement:o="tab-strip"', 'let O=l.Y({pin:',
+      '116e29425984cc05cd1e842b3360ab2d220f1211c8de50773e53f0cfbc8e77dd');
+    tabItems = part(read('272254.713eec41b3.js'), 'getContextMenuItems:(e,{content:t},{tab:a})=>{if("side-conversation"', ',getId:',
+      '4a9635c751b61d02847436d0e2ed13d67e85924a2946737a3ce11f321130a8e6');
+    row = part(summary, 'getMenuItems:()=>r6.getSideChatContextMenuItems(m,u.key,d)', '}',
+      'd799729097f64c036972fe363ac158e9ee1e67013af0656db9b25b008e0a8146');
+    pinItems = part(pins, 'd=async()=>{et();let e=await function(e,t,n){let a=e.get(fe.J,t)', ',R[6]=ea',
+      'f58d14c30223af25944425ebe99d4b123b8bab5bb85830d854f4a7d9b2a58d83');
+  }
+  const loader = id => { assert.equal(id, modern ? 'yC4g' : 'hy81'); return mod; };
+  loader.e = async id => assert.equal(id, modern ? 749312 : 601050);
   const content = { kind: 'side-conversation', persistent: true, conversationId: 'side', hostId: 'local' };
   const tabType = new Function('n', 'return ({kind:"side",' + tabItems + '})')(loader);
   const tab = { title: 'test', tabId: 'tab', props: { content }, tabType, renderPanel: () => {} };
@@ -46,30 +62,45 @@ function sideSurfaces(archive, mod, scope, summary) {
   const outer = { get(key) { return { pin, workspace: inner, ids: attached ? ['pinned'] : [] }[key]; } };
   const build = (src, env) => new Function(...Object.keys(env), src)(...Object.values(env));
   const canUse = { k: () => () => true };
-  const top = build(menu + '; return S', { T: canUse, s: () => (items, f) => [items.filter(f), items.filter(x => !f(x))],
-    f: { F: 'enabled' }, y: { W: 'workspace' }, E: { z: () => attached }, I: { t: 'transfer' },
-    A: { U: () => true, n: () => true }, h: {}, O: {}, u: {}, l: { z: x => x } });
-  const pinned = build('let ' + pinItems + '; return d', { et: () => {}, G: outer, M: 'pinned', V: () => {},
-    h4: { _: 'suspended' }, h5: { I: 'workspace' }, h6: { B: top, w: {} }, h7: canUse, h8: { I: controller },
-    h9: { Z: 'ids' }, fe: { J: 'pin' }, eB: {}, ea: () => {} });
-  const saved = build('return ({' + row + '}).getMenuItems', { r6: mod, m: inner, d: tab.title,
+  let top, pinned;
+  if (modern) {
+    top = build(menu + '; return w', { I: canUse, o: () => (items, f) => [items.filter(f), items.filter(x => !f(x))],
+      b: { t: 'enabled' }, f: { _: 'workspace' }, y: { z: () => attached }, v: { a: 'transfer' },
+      E: { U: () => true, n: () => true }, c: {}, S: {}, u: {}, s: { z: x => x } });
+    pinned = build('let ' + pinItems + '; return l', { ea: () => {}, H: outer, M: 'pinned', ei: () => {}, X: () => {},
+      fI: { _: 'suspended' }, f_: { I: 'workspace' }, fw: { B: top, w: {} }, fS: canUse, fE: { I: controller },
+      fb: { Z: 'ids' }, fC: { J: 'pin' }, tU: {} });
+  } else {
+    top = build(menu + '; return S', { T: canUse, s: () => (items, f) => [items.filter(f), items.filter(x => !f(x))],
+      f: { F: 'enabled' }, y: { W: 'workspace' }, E: { z: () => attached }, I: { t: 'transfer' },
+      A: { U: () => true, n: () => true }, h: {}, O: {}, u: {}, l: { z: x => x } });
+    pinned = build('let ' + pinItems + '; return d', { et: () => {}, G: outer, M: 'pinned', V: () => {},
+      h4: { _: 'suspended' }, h5: { I: 'workspace' }, h6: { B: top, w: {} }, h7: canUse, h8: { I: controller },
+      h9: { Z: 'ids' }, fe: { J: 'pin' }, eB: {}, ea: () => {} });
+  }
+  const saved = build('return ({' + row + '}).getMenuItems', { [modern ? 'rZ' : 'r6']: mod, m: inner, d: tab.title,
     u: { key: { hostId: content.hostId, threadId: content.conversationId } } });
   return { strip: () => top({ scope: inner, controller, tab }), saved, pinned, unpin: () => { attached = false; } };
 }
 
 async function test(archive) {
-  const plan = profiles.map(p => transform(p, readEntry(path.join(path.dirname(archive), p.archive), p.file)));
-  const from = classify(plan);
-  assert(from);
+  const { plan, profile, tabs, from } = inspect(archive);
+  const modern = profile === '26.1218.6710.0';
   const source = plan[2].bytes.toString();
-  const edit = i => source.split('/*cwfp-routing-' + profiles[2].version + '-' + i + '*/')[1].split('/*cwfp-end-' + i + '*/')[0];
-  assert(!source.includes('openProviderDialog') && !source.includes('showModal'));
-  const choices = edit(0).slice(edit(0).indexOf('const cwfpRpc'), edit(0).indexOf(';let ej='));
-  const add = edit(1).slice(edit(1).indexOf('if(C==='), edit(1).indexOf('let eL'));
-  const factory = new Function('n', 'ep', 'l', 'Z', choices + ';return {api:cwfpMenu,items:({r,t,j,O,o,C,e,D,b})=>{const ee=[];' + add + 'return ee}}');
+  const edit = i => source.split('/*cwfp-routing-' + plan[2].version + '-' + i + '*/')[1].split('/*cwfp-end-' + i + '*/')[0];
+  const menuSource = modern ? edit(1) : source;
+  assert(!menuSource.includes('openProviderDialog') && !menuSource.includes('showModal'));
+  const choices = edit(0).slice(edit(0).indexOf('const cwfpRpc'), edit(0).indexOf(modern ? ';let eC=' : ';let ej='));
+  const add = edit(1).slice(edit(1).indexOf(modern ? 'if(E===' : 'if(C==='), edit(1).indexOf(modern ? 'let eR' : 'let eL'));
+  const args = modern ? 'r,t,j:C,O:L,o:a,C:E,e,D:V,b:v' : 'r,t,j,O,o,C,e,D,b';
+  const factory = new Function('n', modern ? 'eg' : 'ep', 'l', modern ? 'Q' : 'Z',
+    choices + ';return {api:cwfpMenu,items:({' + args + '})=>{const ee=[];' + add + 'return ee}}');
+  const [rpcId, noticeId, local, icon, archiveId, remove, actions, map, history] = modern
+    ? ['RwRR', 'mQOG', 'slS7', 'rz5u', 'zeOu', 'dlkQ', 'iNmZ', 'WflE', 'zkVd']
+    : ['l00C', 'SGsN', 'kfGJ', 'ISAq', 'bVeK', 'WoQ8', 'kB0c', 'QEW4', 'R8kj'];
   const React = { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
     cloneElement: (node, props, ...children) => React.createElement(node.type, { ...node.props, ...props }, ...children) };
-  const { api, items } = factory(id => ({ PsLZ: React, l00C: { u: 'rpc' }, SGsN: { I: 'notice' } })[id],
+  const { api, items } = factory(id => ({ PsLZ: React, [rpcId]: { u: 'rpc' }, [noticeId]: { I: 'notice' } })[id],
     { Y: () => 'swap' }, { z: x => x }, { f: 'local' });
   const calls = [], notices = [];
   let changes = 0;
@@ -242,19 +273,20 @@ async function test(archive) {
   assert(applied && !applied.messageValues.label.includes('待切换'));
   await applied.onSelect();
   assert.equal(changes, 5);
-  // Load the two complete hy81 factories. Both the argument shadowing the
+  // Load both complete side-chat factories. Both the argument shadowing the
   // loader and the existing item mapping matter to actual menu dispatch.
   for (const bundle of plan.slice(4)) {
     const text = bundle.bytes.toString();
-    const start = text.indexOf('hy81(e,t,');
+    const moduleId = modern ? 'yC4g' : 'hy81';
+    const start = text.indexOf(moduleId + '(e,t,');
     const end = text.indexOf('/*cwfp-end-1*/}})}', start);
     assert(start > 0 && end > start);
-    const module = new Function('return ({' + text.slice(start, end + '/*cwfp-end-1*/}})}'.length) + '}).hy81')();
+    const module = new Function('return ({' + text.slice(start, end + '/*cwfp-end-1*/}})}'.length) + '}).' + moduleId)();
     const mod = {}, previous = [];
     const requireChunk = key => ({
-      PsLZ: React, l00C: { u: 'rpc' }, SGsN: { I: 'notice' }, kfGJ: { f: 'local' }, ISAq: { Y: x => x },
-      Wm8S: { z: x => x }, bVeK: { k: 'archive' }, WoQ8: { x: 'delete' }, kB0c: { t: { archiveThread: {} } },
-      QEW4: { d: (_, item) => item }, R8kj: { a: (_, key, { displayTitle }) => previous.push([key.threadId, displayTitle]),
+      PsLZ: React, [rpcId]: { u: 'rpc' }, [noticeId]: { I: 'notice' }, [local]: { f: 'local' }, [icon]: { Y: x => x },
+      Wm8S: { z: x => x }, [archiveId]: { k: 'archive' }, [remove]: { x: 'delete' }, [actions]: { t: { archiveThread: {} } },
+      [map]: { d: (_, item) => item }, [history]: { a: (_, key, { displayTitle }) => previous.push([key.threadId, displayTitle]),
         m: () => previous.push('archive'), F: () => previous.push('delete') }
     })[key];
     requireChunk.d = (exports, _, map) => Object.assign(exports, map);
@@ -297,7 +329,7 @@ async function test(archive) {
     assert.equal(unavailable[1].submenu[0].enabled, false);
     assert.deepEqual(ids(unavailable), ids(rows));
     fail = false;
-    const surfaces = sideSurfaces(archive, mod, r, plan[5].bytes.toString());
+    const surfaces = sideSurfaces(archive, mod, r, plan[5].bytes.toString(), { tabs, modern });
     const entry = rows => {
       const entries = rows.filter(x => x.id === 'cwfp-provider');
       assert.equal(entries.length, 1);

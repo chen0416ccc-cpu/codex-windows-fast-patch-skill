@@ -118,6 +118,14 @@ function localFastEdits(profile, selectedEdits = profile.edits) {
 }
 
 function restoreState(source, profile) {
+  if (source.includes('/*cwfp-routing-')) {
+    const routing = require('./provider-6710.cjs');
+    if (profile.file === routing.main.file && profile.sha256 === routing.main.sha256) {
+      const { clean, edits } = routing.unwrap(source);
+      const state = restoreState(clean, profile);
+      return { ...state, projectEdits: [...state.projectEdits, ...edits] };
+    }
+  }
   const membership = projectProfiles.find(candidate => candidate.kind === 'project-membership' &&
     projectPath(candidate) === profile.file && candidate.sha256.includes(profile.sha256));
   const states = [{ source, projectEdits: [] }];

@@ -13,7 +13,7 @@ const { installFixture, desktopSerializer, assertWireData } = require('./test-pr
 async function run(exe, scratch, option) {
   assert(exe && path.isAbsolute(exe) && scratch, 'Usage: node test-provider-routing-core.cjs <absolute codex.exe> <scratch dir>');
   const archive = path.join(path.dirname(exe), 'app.asar');
-  const serialize = fs.existsSync(archive) ? desktopSerializer(archive) : null;
+  const { serialize, modern } = fs.existsSync(archive) ? desktopSerializer(archive) : {};
   const lab = fs.mkdtempSync(path.join(path.resolve(scratch), 'provider-test-'));
   let home = path.join(lab, 'isolated');
   const cwd = path.join(lab, 'project');
@@ -91,7 +91,7 @@ async function run(exe, scratch, option) {
       },
       dispatchInternalRequest: async request => host.deliverResponse(await raw(request)),
       getUserSavedConfiguration: async () => (await raw({ id: ++seq, method: 'config/read', params: { includeLayers: false } })).result.config };
-    installFixture(host);
+    installFixture(host, modern);
     async function rpc(method, params) {
       const request = { id: ++seq, method, params };
       const response = request.id % 2 ? await host.sendInternalRequest(request) :

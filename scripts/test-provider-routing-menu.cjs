@@ -4,7 +4,7 @@
 // scope. No Desktop connection, user settings or network is needed.
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { profiles, transform, readEntry, classify } = require('./patch-provider-routing.cjs');
+const { inspect, readEntry } = require('./patch-provider-routing.cjs');
 const { refreshProviders } = require('./provider-routing-menu.cjs');
 
 function settingsScenario(source, options = {}) {
@@ -60,6 +60,10 @@ function settingsScenario(source, options = {}) {
     z: { I: () => options.testMismatch ? { data: { configurationKey: 'changed' } } : {} },
     ev: () => 'current', Y: () => ({}), f: { Q: layers => layers[0] }, $: 'busy', em: null, y: {}, b: { E: () => false }
   };
+  if (source.includes('function ej(e){let t,s,l,x,j,v,_,C,S,A,I,T,O,L,D,W,F,B,Y=')) {
+    Object.assign(injected, { E: injected.T, K: injected.R, P: O, N: injected.I, q: injected.z,
+      U: injected.Y, Q: 'busy', R: {}, M: {}, p: {}, z: {} });
+  }
   const { render, quick } = new Function(...Object.keys(injected), source.slice(start, end) +
     ';return {render:ej,quick:typeof cwfpRequest==="function"?cwfpRequest:null}')(...Object.values(injected));
   const view = () => render({ hostId: options.remote ? 'remote' : 'local' });
@@ -75,11 +79,47 @@ function settingsScenario(source, options = {}) {
   } };
 }
 
+// Check the rendered 6710 sidebar entry and the native rows surrounding it.
+function testFooter(profile) {
+  const fragment = profile.edits[0][1].split('function tR(e)')[0];
+  const insertion = profile.edits[1][1];
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: s => [s, () => {}], useRef: current => ({ current }), useEffect: () => {}, Fragment: 'fragment'
+  };
+  const menu = { Section: 1, CheckboxItem: 2, Separator: 3, FlyoutSubmenuItem: 4 };
+  const jsx = (type, props) => ({ type, props });
+  const loader = id => { assert.equal(id, 'RwRR'); return { u: 'client' }; };
+  const client = { rpc: {} }, cache = {};
+  const scopeApi = {
+    g(id) { assert.equal(id, 'scope'); return { queryClient: cache }; },
+    _(key, host) { assert.equal(key, 'client'); assert.equal(host, 'local'); return client; }
+  };
+  const factory = new Function('x', 'z', 'f', '$', 'eF', 'n', 'l', 'O', fragment +
+    ';return {footer:CwfpFooter,rows:CwfpRows,render:(eK,tf,n_,nv)=>({' + insertion + '})}');
+  const { footer, rows, render } = factory(React, { m: menu, t: () => {} }, scopeApi, { u: 'scope' },
+    { f: 'local' }, loader, { jsx, jsxs: jsx, Fragment: 'fragment' }, { I: Symbol() });
+  assert.equal(render(null, true, 'usage', 'invite').usageItems, 'usage');
+  assert.equal(render({}, false, 'usage', 'invite').usageItems, 'usage');
+  const result = render({ modelProviderName: 'a' }, true, 'usage', 'invite');
+  assert.equal(result.usageItems.props.children[1], 'usage');
+  assert.equal(result.workspaceInviteItem, 'invite');
+  assert.equal(result.usageItems.props.children[0].type, footer);
+  assert.equal(footer().type, rows);
+  const props = footer().props;
+  assert.equal(props.client, client);
+  assert.equal(props.cache, cache);
+  assert.equal(props.host, 'local');
+  const out = rows(props);
+  assert.equal(out.children[0].props.label, '默认提供商');
+  assert.equal(out.children[1].children[0], '统一使用默认提供商');
+  console.log('PASS embedded footer visibility, scope, usage, workspace invite and labels');
+}
+
 async function testMenu(archive) {
-  const plan = profiles.map(p => ({ ...p, ...transform(p, readEntry(path.join(path.dirname(archive), p.archive), p.file)) }));
-  const from = classify(plan);
-  assert(from, 'unexpected mixed modules');
-  const original = readEntry(path.join(path.dirname(archive), profiles[1].archive), profiles[1].file);
+  const { plan, profile } = inspect(archive);
+  if (profile === '26.1218.6710.0') testFooter(plan[3]);
+  const original = readEntry(path.join(path.dirname(archive), plan[1].archive), plan[1].file);
   if (plan[1].v2) {
     const old = settingsScenario(original.toString());
     assert.equal((await old.manual()).restartRequired, true);
