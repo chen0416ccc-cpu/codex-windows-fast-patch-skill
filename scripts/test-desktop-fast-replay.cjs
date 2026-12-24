@@ -6,7 +6,7 @@ const path = require('node:path');
 const desktop = require('./patch-desktop-261029.cjs');
 
 async function checkReplay(plan, layout, root, models) {
-  const unified = layout.version === '26.1218.5643.0';
+  const unified = ['26.1218.5643.0', '26.1218.6710.0'].includes(layout.version);
   const current = unified || layout.version === '26.1215.4371.0' || desktop.routingLayouts.some(l => l.version === layout.version);
   assert(current || layout.version === '26.1212.4238.0');
   const {loadDesktop, fixture, makeHost, verify, readHost} = require('./verify-desktop-fast.cjs')(layout.version);

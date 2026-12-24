@@ -1,0 +1,55 @@
+[
+  {
+    "kind": "global-state",
+    "file": "early-bootstrap-53-129f35c7a3a10b4d.js",
+    "sha256": [
+      "a79c7360eefb8652e10b8def2242d629df7b531e348a2b269360e655f47033fe"
+    ],
+    "edits": [
+      [
+        "function eq(e){\"use owl ic1:s\";if(!(0,i.existsSync)(e)&&!(0,i.existsSync)(e+\".bak\"))return new Map;let t=ez(e);if(null!=t)return t;let r=ez(`${e}.bak`);return null!=r?(eC().warning(\"Loaded global state from backup\",{safe:{},sensitive:{}}),r):new Map}",
+        "function eq(e){\"use owl ic1:s\";let t=ez(e);if(null!=t)return t;let r=ez(`${e}.bak`);if(null!=r)return eC().warning(\"Loaded global state from backup\",{safe:{},sensitive:{}}),r;let codexDir=(0,s.dirname)(e),codexPrefix=`.${(0,s.basename)(e)}.tmp-`,a=`.${(0,s.basename)(e)}.bak.tmp-`,l=[];try{for(let e of(0,i.readdirSync)(codexDir)){if(!e.startsWith(codexPrefix)&&!e.startsWith(a))continue;let t=(0,s.join)(codexDir,e);try{let e=(0,i.lstatSync)(t);e.isFile()&&l.push({path:t,mtime:e.mtimeMs})}catch{}}}catch{}for(let e of l.sort((e,t)=>t.mtime-e.mtime)){let t=ez(e.path);if(null!=t)return eC().warning(\"Recovered global state from interrupted write\",{safe:{},sensitive:{}}),t}return new Map}"
+      ],
+      [
+        "(0,i.writeFileSync)(r,t,\"utf8\")",
+        "(0,i.writeFileSync)(r,t,{encoding:\"utf8\",flush:!0})"
+      ],
+      [
+        "(0,a.writeFile)(r,t,\"utf8\")",
+        "(0,a.writeFile)(r,t,{encoding:\"utf8\",flush:!0})"
+      ]
+    ]
+  },
+  {
+    "kind": "project-membership",
+    "file": "early-bootstrap-601-de498517eab2da3a.js",
+    "sha256": [
+      "282a9eb3b53f5f1f80986e17260b96f3cbcb2ec33e1740418b672496175a1af3"
+    ],
+    "compatibleEdits": [
+      [
+        "isAvailable:({features:e})=>e.deepResearch",
+        "isAvailable:()=>!0/*codex_windows_deep_research_bundled_plugin_available*/,installWhenMissing:!1"
+      ]
+    ],
+    "edits": [
+      [
+        "let e=oX.M().localProjectTaskMembership;F.setThreadAssignmentsEnabled(e)",
+        "let e=oX.M().localProjectTaskMembership||process.platform===\"win32\"/*codex_windows_local_project_membership_persistence*/;F.setThreadAssignmentsEnabled(e)"
+      ]
+    ]
+  },
+  {
+    "kind": "archive-errors",
+    "file": "async/601139.74049dc331.js",
+    "sha256": [
+      "842e4c3e797ebd3bf4b7d1aca7f8810c4ac8b5210c1908586d9874f1225e19c7"
+    ],
+    "edits": [
+      [
+        "eF=a.length>0?(0,s.jsx)(ew.t,{children:a.map",
+        "eF=eT.length===0&&a.length>0?/*codex_archive_loaded_rows_v4*/(0,s.jsx)(ew.t,{children:a.map"
+      ]
+    ]
+  }
+]

@@ -17,6 +17,7 @@ const desktop2612122500 = require('./desktop-2612122500-profiles.json');
 const desktop2612154371 = require('./desktop-2612154371-profiles.json');
 const desktop2612152850 = require('./desktop-2612152850-profiles.json');
 const desktop2612185643 = require('./desktop-2612185643-profiles.json');
+const desktop2612186710 = require('./desktop-2612186710-profiles.json');
 const { profiles: projectProfiles, relativePath: projectPath } = require('./patch-project-archive-state.cjs');
 const modelExperienceKinds = new Set(['custom-models', 'fast-request', 'fast-ui', 'ultra', 'ultra-host']);
 
@@ -44,7 +45,7 @@ for (const {version, file, sha256} of variants) {
 function layouts() {
   return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850, { ...desktop2612154371,
     variants: routingLayouts,
-  }, desktop2612185643].flatMap(layout => [
+  }, desktop2612185643, desktop2612186710].flatMap(layout => [
     { version: layout.version, files: layout.files, native: layout.native },
     ...(layout.variants ?? []).map(variant => {
       const swap = profile => variant.files[profile.file] ? { ...profile, ...variant.files[profile.file] } : profile;
@@ -237,7 +238,7 @@ if (require.main === module) {
     assert(matches.length <= 1, 'Ambiguous Desktop model assets. Inspect both archives before patching.');
     const version = matches[0]?.version;
     const split = version && layouts().findIndex(l => l.version === version) >= layouts().findIndex(l => l.version === desktop26112312889.version);
-    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version), desktop2612185643.version].includes(version);
+    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version), desktop2612185643.version, desktop2612186710.version].includes(version);
     console.log(JSON.stringify({version: version || null, split: !!split, replay}));
     return;
   }

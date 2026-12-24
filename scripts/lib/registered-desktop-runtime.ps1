@@ -120,7 +120,7 @@ function Get-DesktopFastReplayRequests {
   param([version]$Version)
   $build = $Version.ToString(3)
   if ($build -ceq '26.1212.4238') { return 4 }
-  if ($build -ceq '26.1218.5643') { return 1 }
+  if ($build -in @('26.1218.5643','26.1218.6710')) { return 1 }
   if ($build -in @('26.1215.4371','26.1215.5372')) { return 7 }
   $table = Join-Path (Split-Path -Parent $PSScriptRoot) 'desktop-2612155372-model-variants.json'
   $variants = Get-Content -LiteralPath $table -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -131,7 +131,7 @@ function Get-DesktopFastReplayRequests {
 function Get-DesktopFastReplayUi {
   param([version]$Version)
   $build = $Version.ToString(3)
-  if ($build -ceq '26.1218.5643') { return 1 }
+  if ($build -in @('26.1218.5643','26.1218.6710')) { return 1 }
   if (Get-DesktopFastReplayRequests $Version) { return 6 }
   return 0
 }

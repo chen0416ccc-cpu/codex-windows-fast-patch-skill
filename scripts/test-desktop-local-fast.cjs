@@ -11,7 +11,7 @@ const {moduleFactory} = require('./lib/desktop-module.cjs');
 async function checkLocalGates(version, root) {
   const layout = desktop.layouts().find(l => l.version === version);
   assert(layout && root, 'Pass a supported version and original extracted assets');
-  const unified = version === '26.1218.5643.0';
+  const unified = ['26.1218.5643.0', '26.1218.6710.0'].includes(version);
   const profiles = layout.files.filter(f => f.localFast);
   const allSpecs = profiles.flatMap(f => (Array.isArray(f.localFast) ? f.localFast : [{kind: f.edits[0].kind}]).map(spec => ({profile: f, spec})));
   const expectedReq = unified ? 1 : version.startsWith('26.1212.') ? 4 : 7;
