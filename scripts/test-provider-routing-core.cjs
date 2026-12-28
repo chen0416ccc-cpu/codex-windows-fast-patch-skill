@@ -24,7 +24,8 @@ async function run(exe, scratch, option) {
     TEMP: path.join(lab, 'tmp'), TMP: path.join(lab, 'tmp'), LOCALAPPDATA: path.join(lab, 'local'), APPDATA: path.join(lab, 'appdata'),
     HTTPS_PROXY: 'http://127.0.0.1:1', HTTP_PROXY: 'http://127.0.0.1:1', NO_PROXY: 'localhost,127.0.0.1' });
   const seen = [], models = new Map(), wireModels = [];
-  let rejectNext = false, holdNext;
+  let rejectNext = false, holdNext, inputTokens = 2;
+  const windows = new Map(), compactions = [];
   const server = http.createServer((req, res) => {
     req.resume();
     if (!/^\/[abc]\/v1\/responses$/.test(req.url)) return res.writeHead(404).end();
@@ -45,7 +46,7 @@ async function run(exe, scratch, option) {
     const events = [{ type: 'response.created', response: { id, status: 'in_progress' } },
       { type: 'response.output_item.done', output_index: 0, item },
       { type: 'response.completed', response: { id, status: 'completed', output: [item],
-        usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 } } }];
+        usage: { input_tokens: inputTokens, output_tokens: 1, total_tokens: inputTokens + 1 } } }];
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     const finish = () => res.end(events.map(e => 'event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n').join(''));
     if (holdNext) {
@@ -75,6 +76,8 @@ async function run(exe, scratch, option) {
     const send = msg => child.stdin.write(JSON.stringify(msg) + '\n');
     createInterface({ input: child.stdout }).on('line', line => {
       const msg = JSON.parse(line);
+      if (msg.method === 'thread/tokenUsage/updated') windows.set(msg.params.threadId, msg.params.tokenUsage.modelContextWindow);
+      if (msg.method === 'item/completed' && msg.params.item?.type === 'contextCompaction') compactions.push(msg.params.threadId);
       if (msg.method) observe?.(msg);
       if (msg.method === 'turn/completed') pending.get('turn:' + msg.params.threadId)?.(msg.params.turn);
       if (msg.method && msg.id != null) send({ id: msg.id, error: { code: -32601, message: 'unknown' } });
@@ -103,15 +106,16 @@ async function run(exe, scratch, option) {
       }
       return response.result;
     }
-    async function turn(threadId, target, expectFailure = false) {
+    async function turn(threadId, target, expectFailure = false, extra = {}, requests = 1) {
+      windows.delete(threadId);
       const index = seen.length;
       const done = wait('turn:' + threadId);
       done.catch(() => {});
-      await rpc('turn/start', { threadId, input: [{ type: 'text', text: 'test' }] });
+      await rpc('turn/start', { threadId, input: [{ type: 'text', text: 'test' }], ...extra });
       const result = await done;
       assert.equal(result.status, expectFailure ? 'failed' : 'completed', JSON.stringify(result.error));
       if (expectFailure) assert.equal(result.error?.codexErrorInfo, 'modelNotFound');
-      assert.deepEqual(seen.slice(index), [target]);
+      assert.deepEqual(seen.slice(index), Array(requests).fill(target));
       if (models.has(threadId)) assert.equal(wireModels[index], models.get(threadId), 'side model sent over loopback');
       console.log(expectFailure ? 'Expected modelNotFound from' : 'OK turn', target);
     }
@@ -133,6 +137,108 @@ async function run(exe, scratch, option) {
   }
   try {
     config('a');
+    if (option === '--limits-only') {
+      const toml = path.join(home, 'config.toml');
+      const original = 'model_context_window=256000\nmodel_auto_compact_token_limit=210000\n' + fs.readFileSync(toml, 'utf8');
+      fs.writeFileSync(toml, original);
+      let main, side, special, plain;
+      await session(async ({ rpc, control, turn, start }) => {
+        const list = async kind => control({ op: 'contexts', kind });
+        const toggle = async enabled => control({ op: 'contextToggle', enabled, revision: (await control({ op: 'get' })).contextRevision });
+        const set = async (kind, key, window, compact = null) => control({ op: 'contextSet', kind, key,
+          revision: (await list(kind)).contextRevision, value: window == null ? null : { window, compact } });
+        const pin = (threadId, provider) => control({ op: 'route', threadId, mode: 'fixed', provider });
+        const check = async (id, provider, tokens, model) => {
+          await turn(id, provider, false, model ? { model } : {});
+          if (model) assert.equal(wireModels.at(-1), model);
+          assert.equal(windows.get(id), tokens * 0.95);
+        };
+        const catalog = await list('model');
+        assert(!catalog.contextEnabled);
+        const ordinary = catalog.items.filter(m => !m.id.includes('review'));
+        assert(ordinary.length >= 2);
+        [special, plain] = ordinary.map(m => m.id);
+        const fresh = () => rpc('thread/start', { cwd, threadSource: 'user', model: special, approvalPolicy: 'never', sandbox: 'read-only' })
+          .then(r => r.thread.id);
+        main = await fresh();
+        await check(main, 'a', 256000);
+        await assert.rejects(set('model', special, 96000), /启用/);
+        await assert.rejects(set('provider', 'a', 64000, 64000), /无效/);
+        await assert.rejects(set('provider', 'missing', 64000), /不可用/);
+        await set('provider', 'a', 64000);
+        await set('provider', 'b', 512000, 400000);
+        await assert.rejects(control({ op: 'contextToggle', enabled: true, revision: 0 }), /变化/);
+        await check(main, 'a', 64000);
+        await toggle(true);
+        await assert.rejects(set('model', 'not-in-model-list', 64000), /不在/);
+        await set('model', special, 128000);
+        await check(main, 'a', 128000);
+        const other = await fresh();
+        await check(other, 'a', 128000);
+        const fork = async model => (await rpc('thread/fork', { threadId: main, threadSource: 'user',
+          attachToSource: true, excludeTurns: true, model })).thread.id;
+        side = await fork(plain);
+        const independent = await fork(special);
+        await pin(independent, 'c');
+        await check(side, 'a', 64000);
+        await pin(main, 'b');
+        await check(main, 'b', 128000);
+        await check(side, 'b', 512000);
+        await check(independent, 'c', 128000);
+        await check(main, 'b', 512000, plain);
+        await rpc('thread/settings/update', { threadId: main, model: special });
+        await check(main, 'b', 128000);
+        await toggle(false);
+        await check(main, 'b', 512000);
+        await check(other, 'a', 64000);
+        await check(independent, 'c', 256000);
+        assert.equal((await list('model')).items.find(m => m.id === special).limit.window, 128000);
+        await toggle(true);
+        await check(main, 'b', 128000);
+        await check(independent, 'c', 128000);
+        await check(other, 'a', 128000);
+        const unsaved = await fresh();
+        await set('model', special, 92000);
+        await check(unsaved, 'a', 128000);
+        await check(unsaved, 'a', 92000);
+        let release;
+        const paused = new Promise(resolve => { holdNext = finish => { release = finish; resolve(); }; });
+        const running = turn(unsaved, 'a');
+        await Promise.race([paused, running.then(() => { throw Error('not held'); })]);
+        const before = seen.length;
+        try { await set('model', special, 100000); assert.equal(seen.length, before); }
+        finally { release(); }
+        await running;
+        assert.equal(windows.get(unsaved), 87400);
+        await check(unsaved, 'a', 100000);
+        await set('model', special, null);
+        await check(unsaved, 'a', 64000);
+        await set('provider', 'a', null);
+        await check(unsaved, 'a', 256000);
+        await set('provider', 'a', 128000, 30000);
+        await set('model', special, 128000, 96000);
+        inputTokens = 45000;
+        await check(unsaved, 'a', 128000, plain);
+        await check(other, 'a', 128000);
+        inputTokens = 2;
+        await turn(unsaved, 'a', false, {}, 2);
+        await turn(other, 'a');
+        assert.deepEqual(compactions, [unsaved]);
+        assert.equal((await control({op:'get'})).defaultId, 'a');
+        console.log('PASS priority, live turns, model changes, sidebar, isolation, stale edits, reset, busy, empty thread and compaction');
+      });
+      await session(async ({ rpc, control, turn }) => {
+        for (const [id, model, amount] of [[main, special, 128000], [side, plain, 512000]]) {
+          await rpc('thread/resume', { threadId: id, model, excludeTurns: true });
+          await turn(id, 'b');
+          assert.equal(windows.get(id), amount * 0.95);
+        }
+        assert((await control({ op: 'get' })).contextEnabled);
+      });
+      assert.equal(fs.readFileSync(toml, 'utf8'), original);
+      console.log('PASS cold resume, provider and model limits persist, global config byte-identical');
+      return;
+    }
     if (!option || option === '--switch-only') {
       let main, side;
       await session(async ({ rpc, control, turn, start }) => {

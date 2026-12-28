@@ -20,7 +20,7 @@ const choose = 'await O.W(H,U,[{keyPath:"model_provider",value:e,mergeStrategy:"
 const footer = 'function t4(e){let t,n,r,o,s,i,c,u,d,p,h,m,x,w,y,v,I,b,k,A,C,j=(0,l.c)(84)';
 function sideProfile(file, digest, v7, v8, loader, mapping) {
   const anchor = loader + '.d(t,{},{getSideChatContextMenuItems:function(e,t,' + loader + ')';
-  return { version: 'v10', v8, v7, archive: 'webview.asar', file: 'webview/assets/async/' + file, digest, edits: [
+  return { version: 'v11', v8, v7, archive: 'webview.asar', file: 'webview/assets/async/' + file, digest, edits: [
     [anchor, 'const cwfpSide=' + code(createSideMenu) + '(' + loader + ',' + code(createThreadMenu) +
       ',' + code(routingRequest) + ',' + JSON.stringify(swapIcon) + ');' + anchor],
     [mapping, 'cwfpSide(e,t,' + mapping + ')']
@@ -28,7 +28,7 @@ function sideProfile(file, digest, v7, v8, loader, mapping) {
 }
 const profiles = [
   {
-    version: 'v10', v8: '6dfbef5a3d4ede258904fbe7180d3145eda305b37ffd5c66fed8fdce9257c5dc',
+    version: 'v11', v8: '6dfbef5a3d4ede258904fbe7180d3145eda305b37ffd5c66fed8fdce9257c5dc',
     v7: 'e580cc19c0189f996c1fbfba2c8c8d30983d82e8d9537eb1a11e9acd6c8c866b',
     v6: 'e4dd12f4d145494731e0279b5b2caeeccf91a56c2c8ab6ee10d28f317b1d42be',
     v3: 'd24522b6939e243a175e8458ae24de30670b1e97f041da52b7e42374d2511a0d',
@@ -38,7 +38,7 @@ const profiles = [
     edits: bridgeEdits('u6', 'uV')
   },
   {
-    version: 'v10', v8: 'd751a9785b1a489682b50924c2f8b756553dd815dba5696de36f22328f5b673e',
+    version: 'v11', v8: 'd751a9785b1a489682b50924c2f8b756553dd815dba5696de36f22328f5b673e',
     v7: '5892c19695c33797a8f1280d260d4dac60dcb8119df9fe021165cf7fc78052bd',
     v4: '75786283e444afafb75d20a36508ccc9597e55cc3b0910a965e9e0311f44a30a',
     priorEdits: 2, v2: 'f2ce92e9dd427b98f197c44a03ccd4a93e4bdfe7fe752e9aaaa002b8fb2e2a53',
@@ -56,7 +56,7 @@ const profiles = [
     ]
   },
   {
-    version: 'v10', v8: '2f07caa2f9d0c00ca3590f249a34411385c357fc2cab7d8ad988c79ef4c1dc58',
+    version: 'v11', v8: '2f07caa2f9d0c00ca3590f249a34411385c357fc2cab7d8ad988c79ef4c1dc58',
     v7: '150e0257f69b315ec232b9e402c62b5c4771e7bf765bfb17a00a813bb1403618',
     v6: '4a9e32bea83f6dbfd200a088b3519c01a3b03ead7370d6797136e02e23202992',
     v5: '206ece9f451258317dd3395de533623182d47bdfbc50bc5fb7aa1f2e2cde6e94',
@@ -79,7 +79,7 @@ const profiles = [
     ]
   },
   {
-    version: 'v10', v8: '1e8f12c1e490a1e06200a354996c0e8b9232e5a096f3d83a7c03c4c144713e2c',
+    version: 'v11', v8: '1e8f12c1e490a1e06200a354996c0e8b9232e5a096f3d83a7c03c4c144713e2c',
     v7: '887cff142466778c9cf9b202e864f25f40de98f5d745b1d03045c6dc02029cac',
     v4: '45645d4168fdc87d8b7c17730887181aec16a7edf9fe5493717ec03d09b58f2a',
     archive: 'webview.asar', file: 'webview/assets/async/903943.a91282598b.js',
@@ -112,7 +112,8 @@ function transform(profile, bytes) {
   const edits = markedEdits(profile);
   const digest = hash(bytes);
   const markedCurrent = original.includes('/*cwfp-routing-' + version + '-');
-  const markedV9 = version === 'v10' && original.includes('/*cwfp-routing-v9-');
+  const previous = ['v9', 'v10'].filter(v => original.includes('/*cwfp-routing-' + v + '-'));
+  assert(previous.length + Number(markedCurrent) <= 1, 'Mixed provider routing marker versions');
   const legacy = digest === profile.legacy;
   const v2 = digest === profile.v2;
   const prior = legacy ? 'v1' : v2 ? 'v2' : digest === profile.v3 ? 'v3' :
@@ -122,9 +123,8 @@ function transform(profile, bytes) {
   let source = original;
   let current = false;
   let stale = false;
-  if (markedCurrent || markedV9) {
-    const markerVersion = markedCurrent ? version : 'v9';
-    assert(!(markedCurrent && markedV9), 'Mixed provider routing marker versions');
+  if (markedCurrent || previous.length) {
+    const markerVersion = markedCurrent ? version : previous[0];
     current = true;
     for (const [index, [old, value]] of edits.entries()) {
     // The injected UI is generated from provider-routing-ui.cjs. Its source
@@ -156,7 +156,10 @@ function transform(profile, bytes) {
   // even when the current patch markers and injected text are intact.
   // Desktop and routing can both edit the 6710 model chunk. Verify the
   // underlying stock bytes without stripping Desktop edits from the output.
-  if (profile.sharedDesktop) assert(!stale, 'Unrecognized shared routing change');
+  if (profile.sharedDesktop && stale) {
+    assert(previous[0] === 'v10', 'Unrecognized shared routing change');
+    assert.equal(routing6710.unwrap(original).clean, source, 'Shared module mismatch');
+  }
   const recovered = profile.sharedDesktop
     ? require('./patch-desktop-261029.cjs').restore(source, profile.sharedDesktop) : source;
   assert.equal(hash(recovered), profile.digest, 'Unsupported provider routing build or modified module: ' + profile.file);

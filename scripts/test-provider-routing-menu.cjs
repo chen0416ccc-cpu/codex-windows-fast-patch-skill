@@ -113,6 +113,26 @@ function testFooter(profile) {
   const out = rows(props);
   assert.equal(out.children[0].props.label, '默认提供商');
   assert.equal(out.children[1].children[0], '统一使用默认提供商');
+  assert.equal(out.children[2].children[0], '模型上下文设置');
+  assert.equal(out.children[3].children[0], '启用模型特调');
+  assert.equal(out.children[3].props.indicator, 'switch');
+  const states = [{ contextRevision: 2, contextEnabled: false, providers: [{ id: 'a', name: 'Same' }], defaultId: 'a' }];
+  let index = 0;
+  React.useState = initial => {
+    const i = index++;
+    if (!(i in states)) states[i] = initial;
+    return [states[i], v => { states[i] = v; }];
+  };
+  const issued = [];
+  client.rpc.sendRequest = (method, params) => {
+    issued.push(params.__cwfpRouting);
+    return Promise.resolve({ __cwfpRouting: { contextRevision: 3, contextEnabled: true } });
+  };
+  const loaded = rows({ ...props, notify: () => {} });
+  const section = loaded.children[0].children[0].children[0];
+  assert.equal(section.children[0][0].children[1].props['data-cwfp-limit'], 'provider');
+  loaded.children[3].props.onSelect({preventDefault() {}});
+  assert.deepEqual(issued, [{ op: 'contextToggle', enabled: true, revision: 2 }]);
   console.log('PASS embedded footer visibility, scope, usage, workspace invite and labels');
 }
 

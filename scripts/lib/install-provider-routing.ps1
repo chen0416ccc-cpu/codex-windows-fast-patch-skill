@@ -70,6 +70,54 @@ function Assert-SourcePackage{
   if($p.PackageFullName -cne $plan.patch.source -or [string]$p.Status -ne 'Ok'){throw 'Installed package changed or is not in a healthy state'}
   return $p
 }
+function Start-VerifiedProviderDesktop([object]$Package,[object]$Entry) {
+  # Windows can return an activation PID that exits before Electron creates its
+  # window. Retry activation only, once, after the matching processes are gone.
+  $corePath=Join-Path $Package.InstallLocation 'app\resources\codex.exe'
+  $state.desktopPid=0
+  $state.windowSeen=$false
+  $state.coreSeen=$false
+  $null=Start-InstalledAppxPackage -Package $Package
+  $retried=$false
+  $absent=0
+  $stable=0
+  $previous=0
+  for($n=0;$n -le 120;$n++){
+    $apps=@(Get-Process -Name $Entry.ProcessName -ErrorAction SilentlyContinue | Where-Object {
+      $_.SessionId -eq $self.SessionId -and $_.Path -ieq $Entry.Executable
+    })
+    $window=$apps | Where-Object { $_.MainWindowHandle -ne 0 } | Sort-Object Id | Select-Object -First 1
+    $cores=@(Get-Process -Name codex -ErrorAction SilentlyContinue | Where-Object {
+      $_.SessionId -eq $self.SessionId -and $_.Path -ieq $corePath
+    })
+    $state.windowSeen=($null -ne $window)
+    $state.coreSeen=($cores.Count -gt 0)
+    if($state.windowSeen -and $state.coreSeen){
+      if($previous -eq $window.Id){$stable++}else{$stable=0}
+      $previous=$window.Id
+      if($stable -ge 8){
+        $state.desktopPid=$window.Id
+        Write-Log "Installed launch verified: desktop=$($window.Id) core=True window=True retry=$retried"
+        return
+      }
+    }else{
+      $stable=0
+      $previous=0
+    }
+    if(!$apps.Count -and !$cores.Count){$absent++}else{$absent=0}
+    if(!$retried -and $n -ge 25 -and $n -le 90 -and $absent -ge 3){
+      $current=Get-DesktopPackage
+      if($current.PackageFullName -cne $Package.PackageFullName -or [string]$current.Status -ne 'Ok'){
+        throw 'Package changed before activation retry'
+      }
+      Write-Log 'No matching desktop or core remains. Retrying AppUserModelId activation once.'
+      $retried=$true
+      $null=Start-InstalledAppxPackage -Package $current
+    }
+    if($n -lt 120){Start-Sleep -Seconds 1}
+  }
+  throw "No stable package window and core: $($Entry.Executable) window=$($state.windowSeen) core=$($state.coreSeen) retry=$retried"
+}
 function Confirm-InstalledDesktop([object]$Package) {
   $state.version=[string]$Package.Version
   $target=($state.version -ceq $plan.patch.version)
@@ -86,21 +134,7 @@ function Confirm-InstalledDesktop([object]$Package) {
   }
   $entry=Get-InstalledAppxApplicationEntry -Package $Package
   Assert-AsarIntegrityConsistent -ExePath $entry.Executable -AppRoot (Join-Path $Package.InstallLocation 'app')
-  $null=Start-InstalledAppxPackage -Package $Package
-  $desktop=Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -TimeoutSeconds 55 -StableSeconds 8
-  $state.desktopPid=$desktop.Id
-  $corePath=Join-Path $Package.InstallLocation 'app\resources\codex.exe'
-  for($n=0;$n -lt 12;$n++){
-    $cores=@(Get-Process -Name codex -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $self.SessionId -and $_.Path -ieq $corePath })
-    $windows=@(Get-Process -Name $entry.ProcessName -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $self.SessionId -and $_.Path -ieq $entry.Executable -and $_.MainWindowHandle -ne 0 })
-    $state.windowSeen=($windows.Count -gt 0)
-    $state.coreSeen=($cores.Count -gt 0)
-    if($state.windowSeen -and $state.coreSeen){break}
-    Start-Sleep -Seconds 1
-  }
-  $desktop=Wait-InstalledAppxDesktopProcess -Executable $entry.Executable -ProcessName $entry.ProcessName -TimeoutSeconds 5 -StableSeconds 3
-  $state.desktopPid=$desktop.Id
-  Write-Log "Installed launch verified: desktop=$($desktop.Id) core=$($state.coreSeen) window=$($state.windowSeen)"
+  Start-VerifiedProviderDesktop -Package $Package -Entry $entry
 }
 Assert-Pinned $planPath $PlanHash
 $plan=Get-Content -LiteralPath $planPath -Encoding UTF8 -Raw | ConvertFrom-Json

@@ -108,6 +108,8 @@ Read each relevant procedure and follow every requested branch. Non-phone work e
 
 ### Session Provider Routing
 
+For provider context windows, model overrides (模型特调) or compaction thresholds, use the same provider patch. See [context settings](references/provider-workflows.md#context-settings). Preserve global configuration and the model catalog. Run the isolated core test with `--limits-only` and the UI tests. Save only requested values. An enabled override applies to its model ID across providers.
+
 Read [provider workflows](references/provider-workflows.md#session-provider-routing). Preview with `& $win @ps51 "$SkillRoot\scripts\start-provider-routing-repair.ps1"`. For an unlisted build inspect all six modules and the tab strip, then adapt and rerun. If the user requested routing **and** evidence calls for a full non-phone repair, use [one combined preview and recoverable installation](references/local-adaptation.md#combined-repair). Preserve settings, policy, history and unrelated chats. Explain that subsequent turns may send earlier context to another provider.
 
 ### Provider History Sync

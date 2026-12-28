@@ -2,7 +2,7 @@
 
 // This factory is also embedded in the Windows app-server host. Keep every
 // dependency inside it. A connection owns its queue, RPC ids and reply map.
-function createProviderRouter(host) {
+function createProviderRouter(host, createContextLimits) {
   const fs = require('node:fs');
   const path = require('node:path');
   const { randomUUID } = require('node:crypto');
@@ -36,7 +36,7 @@ function createProviderRouter(host) {
       db.close();
     }
   }
-  function state(id, edit, summary = false) {
+  function state(id, edit, summary = false, contextOnly = false) {
     const file = storeFile();
     if (!edit && !fs.existsSync(file)) return empty();
     return database(file, db => {
@@ -46,7 +46,7 @@ function createProviderRouter(host) {
           'CREATE TABLE IF NOT EXISTS routes(id TEXT PRIMARY KEY,original TEXT NOT NULL,mode TEXT NOT NULL,provider TEXT)');
         // A v1 user could pause all fixed routes. Never silently reactivate them.
         // Keep the saved originals, and let future choices work unconditionally.
-        if (db.prepare('SELECT allow_pins FROM policy WHERE singleton=1').get().allow_pins === 0) {
+        if (!contextOnly && db.prepare('SELECT allow_pins FROM policy WHERE singleton=1').get().allow_pins === 0) {
           db.exec("UPDATE routes SET mode='inherit' WHERE mode='fixed'; UPDATE policy SET allow_pins=1 WHERE singleton=1");
         }
         edit(db);
@@ -87,6 +87,7 @@ function createProviderRouter(host) {
   function allowed(list) {
     check(list.canChangeDefault === true, '模型提供商受管理，无法修改会话绑定。');
   }
+  const limits = createContextLimits({ host, database, storeFile, state, check, available, allowed, valid });
   const normalize = v => path.resolve(v.replace(/^\\\\\?\\/, '')).toLowerCase();
   const samePath = (a, b) => !!a && !!b && path.isAbsolute(a) && path.isAbsolute(b) && normalize(a) === normalize(b);
   const excluded = id => host.isEphemeralThreadId(id) || host.subagentThreadIds?.has(id) ||
@@ -238,6 +239,7 @@ function createProviderRouter(host) {
       else phase = thread.status?.type === 'notLoaded' ? 'cold' : 'ready';
     }
     // Expose only a hostname and optional port. Paths and query strings may contain private data.
+    const { providers: windows, ...flags } = limits.describe();
     const summary = ({ id, name, baseUrl }) => {
       let host = '';
       try {
@@ -246,9 +248,9 @@ function createProviderRouter(host) {
           if (/^https?:$/.test(url.protocol)) host = url.host;
         }
       } catch {}
-      return { id, name: name || id, host };
+      return { id, name: name || id, host, ...(windows.has(id) ? { limit: windows.get(id) } : {}) };
     };
-    return { ...policy, current: thread?.modelProvider, active: thread?.status?.type === 'active',
+    return { ...policy, ...flags, current: thread?.modelProvider, active: thread?.status?.type === 'active',
       failed: thread?.status?.type === 'systemError',
       ...binding, phase, issue: phase === 'retry' ? failure.reason : undefined,
       defaultId: list.defaultProviderId, managed: list.canChangeDefault !== true,
@@ -343,14 +345,57 @@ function createProviderRouter(host) {
     const preserve = thread.attachedToThreadId && thread.model && params.model == null && params.config?.model == null;
     return fastUnload({ ...params, ...(preserve ? { model: thread.model } : {}), modelProvider });
   }
+  async function reopen(ctx, thread, params, provider, value) {
+    const p = resumeOptions(thread, { ...params, threadId: thread.id, excludeTurns: true }, provider);
+    const result = await ctx.rpc('thread/resume', limits.inject(p, value));
+    check(result.thread?.id === thread.id && sameOwner(thread, result.thread) &&
+      result.thread.modelProvider === provider, '重新加载后绑定不符。');
+    limits.remember(thread.id, value);
+    return result.thread;
+  }
+  // Apply changed limits only at an idle boundary. A context change never
+  // rewrites a binding, retries a prompt, cancels a turn or resumes a sibling.
+  async function prepareTurn(ctx, request, thread) {
+    const id = thread.id;
+    if (!limits.relevant(id)) return request;
+    const model = limits.modelFor(request.params, thread);
+    const provider = thread.modelProvider;
+    const value = await limits.resolve(ctx, provider, model);
+    const previous = limits.previous(id);
+    const cold = thread.status?.type === 'notLoaded';
+    if ((!previous && !value) || (!cold && limits.signature(previous) === limits.signature(value))) return request;
+    if (thread.status?.type === 'active' || thread.currentTurnId || thread.activeTurnId) return request;
+    // An empty thread can have a path before the rollout exists. Unsubscribing
+    // at that point would permanently lose the ID. Its start-time limit lasts
+    // through the first turn, then the new rule is applied on the next turn.
+    if (!cold && (!thread.path || !fs.existsSync(thread.path))) return request;
+    const lastTurn = await switchable(ctx, thread, true);
+    let detached = false;
+    try {
+      if (!cold) await unload(ctx, thread, () => { detached = true; }, lastTurn, provider);
+      check(!await loaded(ctx, id), '会话仍在其他窗口使用。');
+      ctx.guard();
+      const actual = await reopen(ctx, thread, model ? { model } : {}, provider, value);
+      check(samePath(actual.path, thread.path), '会话路径已变化。');
+    } catch {
+      try {
+        if (detached && !await loaded(ctx, id)) {
+          await reopen(ctx, thread, thread.model ? { model: thread.model } : {}, provider, previous);
+        }
+      } catch { throw Error('上下文重载失败，未发送消息。请重新打开会话。'); }
+      throw Error('未能应用上下文设置，未发送消息。请在任务结束后重试。');
+    }
+    check(limits.signature(await limits.resolve(ctx, provider, model)) === limits.signature(value), changedRule);
+    return request;
+  }
   async function switchThread(ctx, thread, target, params) {
     const id = thread.id;
     const old = thread.modelProvider;
     const lastTurn = await switchable(ctx, thread, true);
     const file = await indexFile(ctx);
     const resume = async provider => {
-      const result = await ctx.rpc('thread/resume', resumeOptions(thread, { ...params, threadId: id, excludeTurns: true }, provider));
-      check(result.thread?.id === id && sameOwner(thread, result.thread) && result.thread.modelProvider === provider, '重新加载后绑定不符。');
+      const value = await limits.resolve(ctx, provider, limits.modelFor(params, thread));
+      await reopen(ctx, thread, params, provider, value);
     };
     state(id, db => db.prepare("INSERT OR IGNORE INTO routes(id,original,mode) VALUES(?,?,'inherit')").run(id, old));
     let detached = false, changed = false;
@@ -460,7 +505,10 @@ function createProviderRouter(host) {
   }
   host.registerInternalNotificationHandler?.(event => {
     const id = event.params?.threadId;
-    if (event.method === 'thread/deleted' || event.method === 'thread/archived') return forget(id);
+    if (event.method === 'thread/deleted' || event.method === 'thread/archived') {
+      limits.remember(id, null);
+      return forget(id);
+    }
     if (event.method === 'turn/completed' || ['idle', 'systemError'].includes(event.params?.status?.type)) wake(id, 0);
   }, { methods: ['turn/completed', 'thread/status/changed', 'thread/archived', 'thread/deleted'] });
 
@@ -541,6 +589,7 @@ function createProviderRouter(host) {
   }
   async function execute(cmd) {
     const ctx = context(), id = cmd.threadId;
+    if (['contexts', 'contextSet', 'contextToggle'].includes(cmd.op)) return limits.control(ctx, cmd);
     if (cmd.op === 'get' && id && assignments.has(id)) {
       if (switching.has(id)) return switching.get(id);
       await assignments.get(id).catch(() => {});
@@ -567,7 +616,9 @@ function createProviderRouter(host) {
     if (!eligible(thread)) return request;
     const fork = method === 'thread/fork';
     if (!fork && !thread.attachedToThreadId && !policy.follow && !policy.route) {
-      return method === 'thread/resume' && ordinary(params, created(thread)) ? { ...request, params: fastUnload(params) } : request;
+      if (method !== 'thread/resume') return prepareTurn(ctx, request, thread);
+      if (!ordinary(params, created(thread))) return request;
+      return limits.prepare(ctx, { ...request, params: fastUnload(params) }, thread);
     }
     // For a fork or cold resume the core gives a supplied path priority over the id.
     if ((fork || method === 'thread/resume') && params.path) {
@@ -587,11 +638,9 @@ function createProviderRouter(host) {
     } else if (method === 'turn/start' && thread.status?.type === 'notLoaded') {
       // A pin may already match the index after restart. A direct start
       // still needs a loaded thread even when no binding change is needed.
-      const result = await ctx.rpc('thread/resume', resumeOptions(thread, {
-        threadId: id, excludeTurns: true, ...(thread.model ? { model: thread.model } : {})
-      }, target));
-      check(result.thread?.id === id && sameOwner(thread, result.thread) &&
-        result.thread.modelProvider === target, '重新加载后绑定不符。');
+      const model = limits.modelFor(params, thread);
+      const value = await limits.resolve(ctx, target, model);
+      await reopen(ctx, thread, thread.model ? { model: thread.model } : {}, target, value);
       bound = await inspect(ctx, id);
       check(samePath(thread.path, bound.path) && bound.modelProvider === target, changedRule);
     }
@@ -606,9 +655,9 @@ function createProviderRouter(host) {
     if (!fork && latest.route?.mode === 'inherit' && !latest.follow && latest.route.original === target) {
       state(id, db => db.prepare("DELETE FROM routes WHERE id=? AND mode='inherit' AND original=?").run(id, target));
     }
-    if (fork) return { ...request, params: fastUnload({ ...params, modelProvider: target }) };
-    if (method === 'thread/resume') return { ...request, params: resumeOptions(thread, params, target) };
-    return request;
+    if (fork) return limits.prepare(ctx, { ...request, params: fastUnload({ ...params, modelProvider: target }) }, thread);
+    if (method === 'thread/resume') return limits.prepare(ctx, { ...request, params: resumeOptions(thread, params, target) }, bound);
+    return prepareTurn(ctx, request, bound);
   }
   function interested(request) {
     return ['thread/start', 'thread/fork', 'thread/resume', 'turn/start', 'turn/addUserMessage', 'thread/queue/add', 'thread/queue/start'].includes(request.method) ||
@@ -642,10 +691,11 @@ function createProviderRouter(host) {
     const id = params.threadId;
     if (method === 'thread/start') {
       if (!ordinary(params, true)) return request;
-      if (created(params) || !state(null).follow) return { ...request, params: fastUnload(params) };
-      const list = await context().rpc('modelProvider/list');
+      const ctx = context();
+      if (created(params) || !state(null).follow) return limits.prepare(ctx, { ...request, params: fastUnload(params) });
+      const list = await ctx.rpc('modelProvider/list');
       allowed(list);
-      return { ...request, params: fastUnload({ ...params, modelProvider: available(list, list.defaultProviderId) }) };
+      return limits.prepare(ctx, { ...request, params: fastUnload({ ...params, modelProvider: available(list, list.defaultProviderId) }) });
     }
     if (method === 'thread/fork' && (params.attachToSource !== true || !ordinary(params))) return request;
     if (!threadId(id) || excluded(id)) return request;
@@ -664,6 +714,7 @@ function createProviderRouter(host) {
     }
   }
   function decorate(response) {
+    limits.acknowledge(response);
     const key = String(response.id);
     const item = pending.get(key);
     if (!item) return response;

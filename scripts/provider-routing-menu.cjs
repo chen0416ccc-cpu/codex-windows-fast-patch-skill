@@ -40,11 +40,14 @@ async function refreshProviders(cache, host, native = false) {
 // rows. Mount the component only while Desktop's sidebar menu is open.
 function createProviderFooter(React, Menu, Item, request, refreshProviders) {
   const h = React.createElement;
+  const context = createContextUI(request);
   function icon(key) {
     const paths = {
       swap: 'M3 6.5h14m-3.5-3.5L17 6.5 13.5 10M17 13.5H3M6.5 10 3 13.5 6.5 17',
       stack: 'm10 2 8 4-8 4-8-4 8-4Zm-8 8 8 4 8-4M2 14l8 4 8-4',
       undo: 'M3 3v5h5M3.5 8A7 7 0 1 1 4 14',
+      adjust: 'M2 5h4m4 0h8M2 15h8m4 0h4M10 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM14 15a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z',
+      model: 'm10 1.7 7.3 4.1v8.4L10 18.3l-7.3-4.1V5.8L10 1.7ZM3 6l7 4 7-4m-7 4v8',
       help: 'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M7.7 7.5a2.35 2.35 0 1 1 3.6 2c-1 .6-1.3.9-1.3 1.8M10 14h.01'
     };
     return h('svg', { width: 18, height: 18, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor',
@@ -76,7 +79,8 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
       setData(null);
       saving.current = false;
       load();
-      return () => { ++live.current; };
+      window.addEventListener('cwfp-provider-state-change', load);
+      return () => { ++live.current; window.removeEventListener('cwfp-provider-state-change', load); };
     }, [rpc, host]);
     async function save(cmd) {
       if (saving.current || blocked) return;
@@ -86,7 +90,10 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
       setProblem('');
       try {
         const result = await request(rpc, cmd);
-        if (live.current === step) { setData(result); setPanel('list'); }
+        if (live.current === step) {
+          setData(cmd.op === 'contextToggle' ? { ...data, ...result } : result);
+          setPanel('list');
+        }
         if (result.syncErrors) notify('部分会话未切换，请在对应会话的提供商菜单中查看或重试。');
         // Refresh even if the menu closed during the request.
         if (cmd.op === 'default') {
@@ -95,7 +102,7 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
         }
         window.dispatchEvent(new Event('cwfp-provider-state-change'));
       } catch {
-        const message = '未能确认更改，请重新读取提供商。';
+        const message = cmd.op === 'contextToggle' ? '未能确认模型特调状态，请重新读取。' : '未能确认更改，请重新读取提供商。';
         if (live.current === step) { setData(null); setProblem(message); }
         else notify(message);
       } finally {
@@ -128,12 +135,12 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
         h(Menu.Separator), item('返回提供商列表', () => setPanel('list')));
     } else {
       content = h(React.Fragment, null,
-        h(Menu.Section, { size: 'up-to-seven-rows' }, options.map(p => h(Menu.CheckboxItem, {
+        h(Menu.Section, { size: 'up-to-seven-rows' }, options.map(p => context.split(React, h(Menu.CheckboxItem, {
           key: p.id, checked: p.id === data.defaultId, disabled: blocked,
           'aria-label': [p.name, detail(p)].filter(Boolean).join('，'), tooltipText: [p.name, p.host, p.id].filter(Boolean).join(' · '),
           SubText: detail(p) ? h('span', { style: { ...clip, maxWidth: 200 } }, detail(p)) : undefined,
           onSelect: e => { e.preventDefault(); if (data.defaultId !== p.id) save({ op: 'default', provider: p.id }); }
-        }, p.name))),
+        }, p.name), p, rpc, blocked))),
         !options.length ? note('没有可用的提供商') : null,
         h(Menu.Separator),
         item('恢复原有绑定…', () => setPanel('confirm'), { leftIcon: icon('undo'), disabled: !canRestore,
@@ -155,6 +162,13 @@ function createProviderFooter(React, Menu, Item, request, refreshProviders) {
         leftIcon: icon('stack'), tooltipText: data?.managed ? '提供商选择由组织管理' : followHelp,
         onSelect: e => { e.preventDefault(); if (!blocked) save({ op: 'policy', follow: !data.follow }); }
       }, '统一使用默认提供商'),
+      h(Item, { leftIcon: icon('adjust'), disabled: blocked, onSelect: () => context.popup(rpc),
+        tooltipText: '按模型设置上下文窗口和自动压缩阈值' }, '模型上下文设置'),
+      h(Menu.CheckboxItem, { checked: !!data?.contextEnabled, indicator: 'switch', disabled: blocked,
+        leftIcon: icon('model'), tooltipText: '已特调的模型优先使用模型设置。关闭后保留设置，重新跟随各自的提供商。',
+        onSelect: e => { e.preventDefault(); if (!blocked) save({ op: 'contextToggle',
+          enabled: !data.contextEnabled, revision: data.contextRevision }); }
+      }, '启用模型特调'),
       h(Menu.Separator));
   };
 }

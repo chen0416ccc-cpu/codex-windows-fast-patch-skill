@@ -1,10 +1,16 @@
 'use strict';
 
 const { createProviderRouter } = require('./provider-routing-runtime.cjs');
+const { createContextLimits } = require('./provider-routing-limits.cjs');
 const { routingRequest, createRoutingView } = require('./provider-routing-ui.cjs');
 const { verifySelection, refreshProviders } = require('./provider-routing-menu.cjs');
+const { createContextUI } = require('./provider-routing-context-ui.cjs');
+const { createThreadMenu } = require('./provider-routing-thread-menu.cjs');
+const { createProviderFooter } = require('./provider-routing-menu.cjs');
 
-const code = fn => '(' + fn.toString().replace(/\r\n/g, '\n') + ')';
+const literal = fn => '(' + fn.toString().replace(/\r\n/g, '\n') + ')';
+const code = fn => [createThreadMenu, createProviderFooter, createRoutingView].includes(fn) ?
+  '((createContextUI)=>' + literal(fn) + ')(' + literal(createContextUI) + ')' : literal(fn);
 const view = code(createRoutingView) + '(' + code(routingRequest) + ')';
 const swapIcon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5h14m-3.5-3.5L17 6.5 13.5 10M17 13.5H3M6.5 10 3 13.5 6.5 17"/></svg>';
 const settingsPrefix = 'const cwfpSettings=' + view + ',cwfpVerify=' + code(verifySelection) +
@@ -20,7 +26,7 @@ function bridgeEdits(queue, responseId) {
   const internal = 'let n=this.options.prepareDesktopRequest?.(e,!1);';
   const response = 'deliverResponse(e,t){var r,n;let i=Date.now(),s=' + responseId + '(e.id);';
   return [
-    [bridge, 'this.cwfpRouting=' + code(createProviderRouter) + '(this);' +
+    [bridge, 'this.cwfpRouting=' + code(createProviderRouter) + '(this,' + code(createContextLimits) + ');' +
       'this.clientRequestQueue=new ' + queue + '({prepareDesktopRequest:(e,t)=>{const native=this.options.prepareDesktopRequest?.(e,t);' +
       'if(!this.cwfpRouting.interested(e))return native;const alive=this.captureRequestLifetime();' +
       'return Promise.resolve(native??e).then(req=>(alive(),this.cwfpRouting.prepare(req))).then(req=>(alive(),req))},prepareRequest:e=>'],

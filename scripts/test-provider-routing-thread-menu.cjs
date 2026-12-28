@@ -88,7 +88,7 @@ async function test(archive) {
   const modern = profile === '26.1218.6710.0';
   const source = plan[2].bytes.toString();
   const edit = i => source.split('/*cwfp-routing-' + plan[2].version + '-' + i + '*/')[1].split('/*cwfp-end-' + i + '*/')[0];
-  const menuSource = modern ? edit(1) : source;
+  const menuSource = edit(1);
   assert(!menuSource.includes('openProviderDialog') && !menuSource.includes('showModal'));
   const choices = edit(0).slice(edit(0).indexOf('const cwfpRpc'), edit(0).indexOf(modern ? ';let eC=' : ';let ej='));
   const add = edit(1).slice(edit(1).indexOf(modern ? 'if(E===' : 'if(C==='), edit(1).indexOf(modern ? 'let eR' : 'let eL'));
@@ -273,6 +273,30 @@ async function test(archive) {
   assert(applied && !applied.messageValues.label.includes('待切换'));
   await applied.onSelect();
   assert.equal(changes, 5);
+  const view = await (await mount()).cycle();
+  const lines = view[3].props.children[0];
+  assert.equal(lines.length, providers.length);
+  const [body, adjust] = lines[1].props.children;
+  assert.equal(body.props.children[0].props.textValue, 'OpenAI');
+  assert.equal(adjust.type, 'button');
+  assert.equal(adjust.props['data-cwfp-limit'], 'provider');
+  assert.equal(adjust.props.disabled, false);
+  const nativeLimits = (await open()).find(x => x.id === 'cwfp-context');
+  assert.equal(nativeLimits.submenu.length, providers.length);
+  const clock = global.requestAnimationFrame, doc = global.document;
+  let scheduled = 0, stopped = 0, prevented = 0;
+  const beforeSettings = calls.length;
+  try {
+    global.requestAnimationFrame = () => { scheduled++; };
+    global.document = {};
+    adjust.props.onClick({ preventDefault() { prevented++; }, stopPropagation() { stopped++; } });
+    nativeLimits.submenu[1].onSelect();
+    assert.equal(scheduled, 2);
+    assert.equal(stopped, 1);
+    assert.equal(prevented, 1);
+    assert.equal(calls.length, beforeSettings);
+  } finally { global.requestAnimationFrame = clock; global.document = doc; }
+  console.log('PASS embedded context button opens separately from the provider radio and native action');
   // Load both complete side-chat factories. Both the argument shadowing the
   // loader and the existing item mapping matter to actual menu dispatch.
   for (const bundle of plan.slice(4)) {

@@ -3,6 +3,7 @@
 // This function is embedded in both Desktop entry points. Isolate controls from
 // the webview's form reset, while inheriting the user's font and light/dark mode.
 function createRoutingView(request) {
+  const context = typeof createContextUI === 'function' ? createContextUI(request) : null;
   const css = `
 :host{display:block;min-width:0;max-width:100%;color-scheme:inherit}
 *,*::before,*::after{box-sizing:border-box}
@@ -74,6 +75,10 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
 .providerList .choices{max-height:282px}
 .option{width:100%;padding:9px 12px;gap:12px;border-radius:10px;display:flex;justify-content:flex-start;text-align:left;scroll-margin:4px}
 .option:focus-visible{outline-offset:-2px}
+.choiceLine{display:flex;align-items:center;min-width:0}
+.choiceLine>.option{width:auto;min-width:0;flex:1}
+.limitButton{flex:none;min-width:30px;min-height:30px;border-radius:8px;padding-inline:5px;margin-right:4px;color:var(--muted);font-size:12px;gap:4px}
+.limitButton:hover{color:var(--fg);background:var(--hover)}
 .option:hover:not(:disabled){background:var(--hover)}
 .option[aria-pressed=true]{background:var(--selected)}
 .option[aria-pressed=true] svg{color:var(--accent)}
@@ -368,14 +373,17 @@ h3,strong{margin:0;font-size:inherit;font-weight:600;line-height:1.42}
           return save(standalone ? { op: 'route', threadId, mode: 'fixed', provider: p.id } :
             { op: 'default', provider: p.id }, '.picker');
         }, 'server', p.id);
-        list.append(item);
-        return { item, key: [name, detail, p.id].join(' ').toLowerCase() };
+        const line = node('div', 'choiceLine');
+        line.append(item);
+        if (context) line.append(context.pickerButton(p, rpc, () => single ? dispose() : dismiss(true), !!blocked()));
+        list.append(line);
+        return { line, item, key: [name, detail, p.id].join(' ').toLowerCase() };
       });
       list.append(empty);
       parent.append(list);
       function filter() {
         const term = query.value.toLowerCase().trim();
-        for (const { key, item } of items) item.hidden = !key.includes(term);
+        for (const { key, item, line } of items) line.hidden = item.hidden = !key.includes(term);
         empty.hidden = items.some(({ item }) => !item.hidden);
         if (pop) place(pop, anchor, false);
       }

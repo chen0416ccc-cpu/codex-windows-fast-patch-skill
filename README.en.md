@@ -98,6 +98,8 @@ The agent reports the local repair results and what it could verify. The [PR con
 | Have all chats follow the default provider when you change it | Bottom left of the sidebar → `统一使用默认提供商` (Use the default provider for all chats) | Loaded chats switch immediately if idle. Active chats switch when the task finishes. Other chats switch the next time you use them. |
 | Set a side chat to follow its parent chat, use the default provider, or use a specific provider | Right-click the side chat's tab, summary entry, or pinned sidebar entry → `会话提供商` (Chat provider) | New side chats inherit the setting. Manual changes apply immediately or, if the chat is busy, after the current turn. |
 | Choose a provider for just one chat | Right-click the chat in the sidebar or open its title menu → `会话提供商` (Chat provider) | Immediately, or after the current turn if the chat is busy. |
+| Set a provider's context window | Click the sliders next to the provider in the chat provider menu, default provider menu, or quick switcher in Settings. | When you create a chat or next send a message in an idle saved chat. |
+| Use the same window for one model across providers | In the sidebar footer, open `模型上下文设置` (Model context settings), turn on `启用模型特调` (Enable model overrides), and search by name or ID. | Only models with saved overrides change. Turning the switch off restores provider settings and keeps the saved values. |
 | Apply the same provider to all existing chats, including archived ones, just once | Standalone script `sync-codex-provider-history.ps1` | Run it after closing any apps that write to your chat history. |
 
 **Before switching, make sure you trust the new provider and that it supports your selected model.** Resuming a chat sends the new provider the earlier messages and project context needed for that conversation. Check the provider ID even if the names match.
@@ -111,6 +113,14 @@ Use codex-windows-fast-patch to install the provider switcher for chats.
 ```
 
 This is an optional patch for Codex Desktop. Standard repairs don't install it automatically.
+
+### Set context windows and compaction thresholds
+
+Click the sliders to open settings or the provider name to switch providers. In native Windows menus, use the `提供商上下文设置` (Provider context settings) submenu. Each chat and side chat uses its own model and provider to determine the window.
+
+Model overrides are off by default and independent of the switch that makes chats follow the default provider. When enabled, **a model override takes precedence over the provider's setting**. If neither is set, Codex uses the original configuration. For example, if provider A uses 64K and B uses 512K, a model with a 128K override uses 128K on both. Turn off overrides and that model uses 64K on A and 512K on B.
+
+Choose a preset or enter a token count. 1K means 1,000 tokens. The compaction threshold defaults to 85% of the window. You can enter a positive integer below the window size instead. Saving leaves active work uninterrupted. Model and service limits still apply. Increasing the window cannot recover compacted history. [When changes take effect and what to expect](references/provider-workflows.md#context-settings)
 
 ### Automatic cleanup
 

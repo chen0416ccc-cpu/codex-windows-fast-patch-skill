@@ -4,6 +4,7 @@
 // labels out of message templates, item IDs, selectors and markup.
 function createThreadMenu(React, request) {
   const h = React.createElement;
+  const context = createContextUI(request);
   const writes = new Map();
   const clip = { display: 'block', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
   const label = text => ({ message: { id: 'cwfp.provider.choice', defaultMessage: '{label}' }, messageValues: { label: text } });
@@ -75,7 +76,7 @@ function createThreadMenu(React, request) {
       const command = action === 'fixed' ? { mode: action, provider: id } : { mode: action };
       const badge = selected && !p ? '不可用' : selected && pending ? badgeText : '';
       const checked = !!(selected && !badge && p && current === id);
-      return { title, subtitle, checked, badge, command,
+      return { title, subtitle, checked, badge, command, provider: action === 'fixed' ? p : null,
         disabled: !!(data.managed || !p || switching || (selected && pending && queued)) };
     }
     const top = [data.parentProvider ? choice('inherit', data.parentProvider, '跟随主会话') :
@@ -182,7 +183,8 @@ function createThreadMenu(React, request) {
           stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
         h('path', { d: 'm3 10 4 4L17 4' })) : null);
       const child = React.cloneElement(item, props, content);
-      return wrapped ? React.cloneElement(base, { key: id }, child) : child;
+      return context.split(React, wrapped ? React.cloneElement(base, { key: id }, child) : child,
+        row.provider, state.rpc, disabled, getRpc);
     }
     const note = text => h('div', { role: 'status', className: 'text-tertiary',
       title: text, style: { padding: '6px 9px', fontSize: 13, lineHeight: 1.4,
@@ -221,7 +223,14 @@ function createThreadMenu(React, request) {
     const options = [...top, ...items].map((row, i) => ({ id: 'cwfp-choice-' + i, type: pending ? 'normal' : 'radio',
       ...label([row.badge, row.title, row.subtitle].filter(Boolean).join(' · ')), checked: row.checked && !row.badge, enabled: !row.disabled,
       onSelect: () => choose({ ...ctx, rpc }, row) }));
-    if (items.length) options.splice(top.length, 0, { id: 'cwfp-divider', type: 'separator' });
+    // The OS only accepts a descriptor per native row. Keep its radio choices
+    // intact and put equivalent actions under one separate submenu.
+    if (items.length) options.splice(top.length, 0, { id: 'cwfp-divider', type: 'separator' },
+      { id: 'cwfp-context', ...label('提供商上下文设置'), enabled: items.some(row => row.provider && !row.disabled),
+        submenu: items.filter(row => row.provider).map((row, i) => ({
+          id: 'cwfp-limit-' + i, ...label([row.title, row.subtitle].filter(Boolean).join(' · ')), enabled: !row.disabled,
+          onSelect: () => context.popup(rpc, row.provider, ctx.getRpc)
+        })) });
     if (note) options.unshift({ id: 'cwfp-note', ...label(note), enabled: false });
     return options;
   }

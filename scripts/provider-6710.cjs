@@ -10,7 +10,7 @@ const { code, swapIcon, settingsPrefix, bridgeEdits, markedEdits } = require('./
 
 const main = desktop.files.find(p => p.edits.some(e => e.kind === 'custom-models'));
 const entry = (name, digest, edits) => ({
-  version: 'v10', archive: 'webview.asar', file: 'webview/assets/async/' + name, digest, edits
+  version: 'v11', archive: 'webview.asar', file: 'webview/assets/async/' + name, digest, edits
 });
 const beforeSettings = 'function ej(e){let t,s,l,x,j,v,_,C,S,A,I,T,O,L,D,W,F,B,Y=(0,n.c)(97)';
 const manual = 'await P.W(X,G,[{keyPath:"model_provider",value:e,mergeStrategy:"replace"}],f.Q(eC.layers))';
@@ -53,7 +53,7 @@ function side(name, digest, loader, mapping) {
 
 const profiles = [
   {
-    version: 'v10', archive: 'app.asar', file: '.vite/build/app-server-host.js',
+    version: 'v11', archive: 'app.asar', file: '.vite/build/app-server-host.js',
     digest: 'a7ce904ba5147d1241c776073f165bfc954f33fcf59fc9d71ac3bf48b39f5464',
     edits: bridgeEdits('dU', 'dA')
   },
@@ -80,6 +80,24 @@ const profiles = [
 // Only invert the exact three generated blocks. The caller also checks the entire original digest.
 function unwrap(input) {
   const edits = markedEdits(thread);
+  // The preceding release embedded the older menu in this shared chunk.
+  // Pin each complete v10 block, including delimiters. Desktop-only repairs
+  // must reapply the exact bytes they found and never upgrade just one chunk.
+  if (input.includes('/*cwfp-routing-v10-')) {
+    const hashes = [
+      '37dc132689519f60c6b091c0513e20e5ae492db56de70c51ae8a4d73153d1221',
+      '50a241d5f6d9003f59ebd5b638ff777d535771cd2e222169ba595bf6fb39f204',
+      'b43a3812ee7e20b0417d9dca90eeb529797d158301e5b5b23a912ac7b2ec4b2a'
+    ];
+    for (const [i, pair] of edits.entries()) {
+      const begin = '/*cwfp-routing-v10-' + i + '*/', end = '/*cwfp-end-' + i + '*/';
+      const a = input.indexOf(begin), b = input.indexOf(end, a);
+      assert(a >= 0 && b > a, 'Missing shared v10 block');
+      pair[1] = input.slice(a, b + end.length);
+      assert.equal(require('node:crypto').createHash('sha256').update(pair[1]).digest('hex'), hashes[i],
+        'Unrecognized shared v10 routing change');
+    }
+  }
   let clean = input;
   for (const [before, block] of edits) {
     const i = clean.indexOf(block);
