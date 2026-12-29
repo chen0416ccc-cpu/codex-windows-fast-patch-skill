@@ -164,7 +164,9 @@ function once(source, before, after) {
   assert.equal(source.split(before).length, 2, 'Expected one complete local tool-policy anchor');
   return source.replace(before, () => after);
 }
-const prefix = marker + '\nconst __CODEX_LOCAL_TOOL_POLICY_V1=(' + createLocalToolPolicy.toString() + ')();';
+// Checkout line endings must not change the pinned replacement hash.
+const policySource = createLocalToolPolicy.toString().replace(/\r\n?/g, '\n');
+const prefix = marker + '\nconst __CODEX_LOCAL_TOOL_POLICY_V1=(' + policySource + ')();';
 const launchAnchor = 'new B({...n,args:[...n.args,...a??[]]},this.ioStatsTracker,e)';
 const launchReplacement = 'new B({...n,args:__CODEX_LOCAL_TOOL_POLICY_V1.argsFor([...n.args,...a??[]])},this.ioStatsTracker,e)';
 const outgoingAnchor = 'sendMessage(e,t,r,n,i,s=!1,o=!1){let a=this.options.getConnection();';
