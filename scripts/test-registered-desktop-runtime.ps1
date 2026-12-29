@@ -130,7 +130,7 @@ foreach ($v in @('26.1215.4371.0','26.1215.5372.1','26.1215.8310.1','26.1215.951
   Assert ((Get-DesktopFastReplayRequests $v) -eq 7) "Seven request paths required for $v"
   Assert ((Get-DesktopFastReplayUi $v) -eq 6) "Six UI paths required for $v"
 }
-foreach ($v in @('26.1218.5643.1','26.1218.6710.1')) {
+foreach ($v in @('26.1218.5643.1','26.1218.6710.1','26.1218.14179.1')) {
   Assert ((Get-DesktopFastReplayRequests $v) -eq 1) "$v consolidates to one request path"
   Assert ((Get-DesktopFastReplayUi $v) -eq 1) "$v consolidates to one UI path"
 }
