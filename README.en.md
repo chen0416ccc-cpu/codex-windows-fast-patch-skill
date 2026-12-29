@@ -40,10 +40,13 @@ This **Agent Skill** is maintained by the community.
 | **Computer Use issues** | Fix Computer Use / Any App, keep control of the same window across actions, and resolve some Windows 10 screenshot issues. |
 | **Phone remote control** | Restore the remote control option and QR code, fix pairing and expired-version errors, and get built-in remote control working with a third-party API login. |
 | **[Switching providers](#switching-providers-and-unifying-history)** | Add a sidebar shortcut to switch the default provider with one click, without restarting Codex. |
+| **Local tool gates** | Optionally clear local Desktop tool approvals and hook interception so commands, file edits, permission requests and MCP tool approvals proceed locally. |
 | **Chat issues** | Fix `inputSchema` errors in new chats, restore missing working directories after recovery, and make old chats visible and usable again after switching providers. |
 | **Settings and backups** | Back up and restore settings, skills, and marketplaces. |
 
 Phone remote control is optional. Standard repairs don't enable it automatically.
+
+Local tool-gate cleanup is also opt-in and must be requested explicitly. For a full repair, use `start-model-experience-repair.ps1 -PatchToolGates`. It applies only to the reviewed Desktop `26.1218.14179.0` layout and retains the signed-package, recovery-package and rollback checks. See [the local tool policy](references/local-tool-policy.md).
 
 ## Install
 
@@ -135,6 +138,7 @@ Whether Codex needs to be reinstalled depends on the cause of the problem.
 | Provider switching for chats (`-OnlyProviderRouting`) | Adding the controls for the first time requires patching and reinstalling Codex. After that, you can switch providers without reinstalling. |
 | Fast Mode, Power, Ultra, or models hidden by the app's filters | The skill patches and reinstalls Codex. |
 | Forcing the interface to use Chinese or restoring missing or broken controls for Goal, plugins, the browser, or Any App | The skill patches and reinstalls Codex. |
+| Local tool-gate cleanup (`-PatchToolGates`) | Patches and reinstalls Codex as an opt-in part of the full non-phone repair. |
 | Phone remote control, pairing, version issues, or `inputSchema` errors in new chats | Codex is reinstalled if the desktop app or a native component needs to change. |
 | Chrome or Computer Use caches, runtime paths, marketplace settings, and supported Chrome sign-in errors | Usually fixed locally without reinstalling Codex. |
 | Adding missing models to the catalog, using one provider for all chats, recovering missing chat history, or restoring missing working directories | Usually fixed by updating settings or data without reinstalling Codex. |

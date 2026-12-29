@@ -31,7 +31,7 @@ function Invoke-NpxAsar([string]$Action,[string]$Source,[string]$Target) {
 $CustomModels=@('fixture-model')
 $DryRun=$true
 $LogPrefix='fixture'
-$names=@($ast.ParamBlock.Parameters.Name.VariablePath.UserPath|Where-Object{$_ -like 'Only*' -or $_ -like 'Patch*'})
+$names=@($ast.ParamBlock.Parameters.Name.VariablePath.UserPath|Where-Object{($_ -like 'Only*' -or $_ -like 'Patch*') -and $_ -ne 'OnlyToolGates'})
 $checks=0
 $variants = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'desktop-2612155372-model-variants.json') -Raw | ConvertFrom-Json
 $sevenPaths = @('26.1215.4371.0','26.1215.5372.0') + @($variants.version)
@@ -71,7 +71,7 @@ try {
       if($report.file) {
         if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2770.0','26.1209.5187.0','26.1212.2500.0','26.1215.2850.0','26.1215.4371.0','26.1215.5372.0','26.1218.5643.0','26.1218.6710.0','26.1218.14179.0') -and $report.status -eq 'already-open-native')){throw 'Unexpected original heartbeat status'}
       } else {
-        if(@($report.files|Where-Object status -ne 'patched').Count){throw 'Original desktop files were not patched'}
+        $changed=@($report.files|Where-Object status -eq 'patched'); if($changed.Count -eq 0){throw 'Original desktop files were not patched'}; if(@($changed | Where-Object { $_.file -eq '.vite/build/app-server-host.js' }).Count -gt 0){throw 'Tool policy asset was unexpectedly run through desktop layout patcher'}
         if($mode -eq 'models' -and @($report.files.kinds|Where-Object{$_ -eq 'trusted-paths'}).Count){throw 'Model-only mode included trust edits'}
         if($mode -eq 'marketplace' -and $report.files.Count -ne 1){throw 'Marketplace-only mode changed unrelated files'}
       }

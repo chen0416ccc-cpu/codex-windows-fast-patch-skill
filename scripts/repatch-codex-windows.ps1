@@ -13,6 +13,7 @@ param(
   [switch]$PatchWindowsStoreUpdateFallback,
   [switch]$VerifyAllBundledPluginsAvailable,
   [switch]$RegisterMarketplaceOnly,
+  [switch]$PatchToolGates,
   [switch]$ForceRebuild,
   [string]$OutputRoot,
   [string[]]$CustomModels
@@ -475,6 +476,9 @@ if ($PatchWindows10ScreenshotHelper) {
 }
 if ($PatchWindowsStoreUpdateFallback) {
   $patchArgs += '-PatchWindowsStoreUpdateFallback'
+}
+if ($PatchToolGates) {
+  $patchArgs += '-PatchToolGates'
 }
 if ($DryRun) {
   $patchArgs += '-DryRun'

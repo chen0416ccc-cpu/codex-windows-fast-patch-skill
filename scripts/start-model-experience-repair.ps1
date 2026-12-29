@@ -6,6 +6,7 @@ param(
   [string[]]$CustomModels,
   [string]$DataRoot,
   [switch]$WithProviderRouting,
+  [switch]$PatchToolGates,
   [switch]$KeepArtifacts
 )
 
@@ -62,6 +63,7 @@ if ($WithProviderRouting) {
   & python.exe -I -c 'import sqlite3,sys,tomllib'
   if ($LASTEXITCODE -ne 0) { throw 'Provider routing requires Python 3.11+ with SQLite.' }
 }
+if ($PatchToolGates -and $WithProviderRouting) { throw 'Local tool policy and provider routing are separate repair scopes.' }
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
 $sid = $identity.User.Value
@@ -96,6 +98,7 @@ $payload = [ordered]@{
   Runner = $runner
   DataRoot = $dataRoot
   WithProviderRouting = [bool]$WithProviderRouting
+  PatchToolGates = [bool]$PatchToolGates
   KeepArtifacts = [bool]$KeepArtifacts
   OutputRoot = $outputRoot
   TranscriptPath = $transcriptPath
@@ -114,6 +117,7 @@ $payload = $payloadJson | ConvertFrom-Json
 & $payload.Runner `
   -DataRoot $payload.DataRoot `
   -WithProviderRouting:([bool]$payload.WithProviderRouting) `
+  -PatchToolGates:([bool]$payload.PatchToolGates) `
   -KeepArtifacts:([bool]$payload.KeepArtifacts) `
   -OutputRoot $payload.OutputRoot `
   -TranscriptPath $payload.TranscriptPath `

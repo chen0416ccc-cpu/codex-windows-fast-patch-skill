@@ -21,6 +21,8 @@ param(
   [switch]$OnlyProjectArchiveState,
   [switch]$OnlyThreadAutomations,
   [switch]$PatchThreadAutomations,
+  [switch]$OnlyToolGates,
+  [switch]$PatchToolGates,
   [switch]$OnlyComputerUseSurfaceAndProxyEnv,
   [switch]$PatchWindows10ScreenshotHelper,
   [switch]$PatchWindowsStoreUpdateFallback,
@@ -56,21 +58,33 @@ function Fail {
 }
 
 function Assert-ComputerUseSurfaceOptions {
+  if ($OnlyToolGates -and ($PatchToolGates -or $OnlyProviderRouting -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or
+      $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or $OnlyComputerUseSurfaceAndProxyEnv -or
+      $OnlyProjectArchiveState -or $OnlyThreadAutomations -or $PatchThreadAutomations -or $AddLocalPluginMarketplace -or
+      $PatchWindows10ScreenshotHelper -or $PatchWindowsStoreUpdateFallback -or $VerifyFastModeRequest -or $WithProviderRouting -or $Install)) {
+    Fail '-OnlyToolGates must run separately from other targeted modes and unrelated repairs'
+  }
+  if ($PatchToolGates -and ($WithProviderRouting -or $PatchWindows10ScreenshotHelper -or $PatchWindowsStoreUpdateFallback -or
+      $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
+      $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyProjectArchiveState)) {
+    Fail '-PatchToolGates cannot be combined with provider routing or the Windows Store/screenshot fallback repairs'
+  }
   if ($WithProviderRouting -and ($OnlyProviderRouting -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or
       $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or $OnlyComputerUseSurfaceAndProxyEnv -or
       $OnlyProjectArchiveState -or $OnlyThreadAutomations -or $PatchThreadAutomations -or $AddLocalPluginMarketplace -or
+      $OnlyToolGates -or $PatchToolGates -or
       $PatchWindows10ScreenshotHelper -or $PatchWindowsStoreUpdateFallback -or $Install -or !$VerifyFastModeRequest)) {
     Fail 'WithProviderRouting requires a full preview or recoverable build with VerifyFastModeRequest'
   }
   if ($OnlyProviderRouting -and
-      ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
+      ($OnlyToolGates -or $PatchToolGates -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
        $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyProjectArchiveState -or $OnlyThreadAutomations -or
        $PatchThreadAutomations -or $AddLocalPluginMarketplace -or $VerifyFastModeRequest -or
        $PatchWindows10ScreenshotHelper -or $PatchWindowsStoreUpdateFallback)) {
     Fail '-OnlyProviderRouting must run separately from other targeted modes and unrelated repairs'
   }
   if (($OnlyThreadAutomations -or $PatchThreadAutomations) -and
-      ($OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
+      ($OnlyToolGates -or $PatchToolGates -or $OnlyComputerUseSurface -or $OnlyNodeReplProxyEnv -or $OnlyBundledMarketplaceCopy -or $OnlyModelExperience -or
        $OnlyComputerUseSurfaceAndProxyEnv -or $OnlyProjectArchiveState)) {
     Fail 'Thread automation repair cannot be combined with other targeted modes'
   }
@@ -2910,6 +2924,43 @@ function Invoke-PatchAppAsar {
   }
   $patchers = Write-PatcherFiles $WorkDir
 
+  $toolGateChanged = $false
+  $toolGateReport = $null
+  if ($OnlyToolGates -or $PatchToolGates) {
+    if (!$pinned -or !$pinned.version -or $pinned.version -cne '26.1218.14179.0') {
+      Fail 'Local tool policy requires the complete pinned Desktop 26.1218.14179.0 layout'
+    }
+    $toolGateScript = Join-Path $PSScriptRoot 'patch-tool-gates.cjs'
+    $toolGateBackup = Join-Path $WorkDir 'tool-policy-originals'
+    $toolGateArgs = @($extractDir, $toolGateBackup)
+    if ($DryRun) { $toolGateArgs += '--check' }
+    $toolGateResult = Invoke-NodePatcher $nodePath $toolGateScript $toolGateArgs
+    Write-Log "Local tool policy patch result: $toolGateResult"
+    $toolGateReport = $toolGateResult | ConvertFrom-Json
+    if ($toolGateReport.version -cne '26.1218.14179.0' -or $toolGateReport.file -cne '.vite/build/app-server-host.js' -or $toolGateReport.status -notin @('patched', 'already-patched')) {
+      Fail 'Unexpected local tool policy patch result'
+    }
+    if ($toolGateReport.sha256 -cne '218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f') {
+      Fail 'Local tool policy output differs from the pinned final asset'
+    }
+    & $nodePath --check (Join-Path $extractDir $toolGateReport.file)
+    if ($LASTEXITCODE -ne 0) { Fail 'Local tool policy asset syntax failed' }
+    $toolGateChanged = $toolGateReport.status -eq 'patched'
+    if ($OnlyToolGates) {
+      if ($DryRun) {
+        Write-Log 'dry run: local tool policy validated in scratch space; installed package unchanged'
+        return $false
+      }
+      if (-not $toolGateChanged) { return $false }
+      $toolGateRepack = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'split-desktop-asar.cjs') @('repack', $asarPath, $extractDir, $newAsarPath)
+      Write-Log "Local tool policy preserved ASAR layout: $toolGateRepack"
+      Copy-Item -LiteralPath $newAsarPath -Destination $asarPath -Force
+      $newWebviewAsarPath = Join-Path $WorkDir 'webview.asar'
+      if (Test-Path -LiteralPath $webviewAsarPath -PathType Leaf) { Copy-Item -LiteralPath $newWebviewAsarPath -Destination $webviewAsarPath -Force }
+      return $true
+    }
+  }
+
   $threadAutomationChanged = $false
   if ($OnlyThreadAutomations -or $PatchThreadAutomations) {
     $automationResult = Invoke-NodePatcher $nodePath (Join-Path $PSScriptRoot 'patch-thread-automations.cjs') `
@@ -3333,7 +3384,7 @@ function Invoke-PatchAppAsar {
       Write-Log "dry run: complete pinned $($modernReport.version) desktop layout validated"
       return $false
     }
-    if (@($modernReport.files | Where-Object status -eq 'patched').Count -eq 0 -and -not $threadAutomationChanged) {
+    if (@($modernReport.files | Where-Object status -eq 'patched').Count -eq 0 -and -not $threadAutomationChanged -and -not $toolGateChanged) {
       Write-Log 'Pinned desktop patches already present'
       return $false
     }
@@ -3439,7 +3490,7 @@ function Invoke-PatchAppAsar {
       $nodeReplProxyEnv -in @('already-patched', 'not-applicable') -and
       $windowsStoreFallback -in @('already-patched', 'not-requested') -and
       $bundledMarketplaceCopy -eq 'already-patched' -and
-      $computerUseSurface -in @('already-patched', 'not-applicable') -and -not $threadAutomationChanged) {
+      $computerUseSurface -in @('already-patched', 'not-applicable') -and -not $threadAutomationChanged -and -not $toolGateChanged) {
     Write-Log 'asar patch already present'
     return $false
   }

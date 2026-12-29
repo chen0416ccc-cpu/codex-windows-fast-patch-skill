@@ -92,6 +92,16 @@ foreach ($scopeScript in @($runnerText,$patcherText)) {
 }
 Assert ($launcherText.Contains('-WithProviderRouting:([bool]$payload.WithProviderRouting)')) 'optional provider choice reaches elevated worker'
 Assert ($runnerText.Contains('WithProviderRouting = [bool]$WithProviderRouting')) 'combined worker passes routing scope'
+Assert ($runnerText.Contains('PatchToolGates = [bool]$PatchToolGates')) 'tool-policy repair scope reaches the patcher parameters'
+Assert ($runnerText.Contains('218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f')) 'tool-policy verification pins the tested candidate hash'
+Assert ($runnerText.Contains("['patchToolGates'] = [bool]`$PatchToolGates")) 'tool-policy scope persists in deployment state'
+Assert ($launcherText.Contains('-PatchToolGates:([bool]$payload.PatchToolGates)')) 'tool-policy repair scope reaches the elevated worker'
+Assert ($launcherText.Contains('PatchToolGates = [bool]$PatchToolGates')) 'launcher encodes the tool-policy repair scope'
+$toolGateStage = $patcherText.IndexOf("if (`$OnlyToolGates -or `$PatchToolGates) {`n")
+if ($toolGateStage -lt 0) { $toolGateStage = $patcherText.IndexOf("if (`$OnlyToolGates -or `$PatchToolGates) {`r`n") }
+Assert ($toolGateStage -ge 0) 'full patcher retains the opt-in tool-policy stage'
+$toolGateStageEnd = $patcherText.IndexOf('if ($OnlyToolGates) {', $toolGateStage)
+Assert ($toolGateStageEnd -gt $toolGateStage -and $patcherText.Substring($toolGateStage, $toolGateStageEnd - $toolGateStage).Contains("Join-Path `$PSScriptRoot 'patch-tool-gates.cjs'")) 'full opt-in stage invokes the tool-policy patcher before repacking'
 Assert ($runnerText.Contains('Assert-DesktopProviderRouting -Package $package -Asar $stagedAsar')) 'staged routing checked'
 Assert ($runnerText.Contains('Assert-DesktopProviderRouting -Package $Package }')) 'installed routing checked'
 Assert ($launcherText.Contains('ResumePreparedBuild')) 'launcher exposes guarded prepared-build resume'
@@ -121,6 +131,32 @@ Assert ($null -ne $markerFunctionAst) 'binary marker scanner is available for st
 $patchResultFunctionAst = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-NodeReplTrustedPathsPatchResult' }, $true)
 Assert ($null -ne $patchResultFunctionAst) 'trusted-path result parser is available for multiline repair logs'
 . ([scriptblock]::Create($patchResultFunctionAst.Extent.Text))
+$toolReportFunctionAst = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-LocalToolPolicyPatchResult' }, $true)
+Assert ($null -ne $toolReportFunctionAst) 'tool-policy result parser is available for repair logs'
+. ([scriptblock]::Create($toolReportFunctionAst.Extent.Text))
+$toolJsonPatched = '{"version":"26.1218.14179.0","file":".vite/build/app-server-host.js","status":"patched","sha256":"218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f"}'
+$toolJsonAlready = $toolJsonPatched.Replace('"status":"patched"', '"status":"already-patched"')
+$toolPlainLine = '[codex-msix-patch-win] Local tool policy patch result: ' + $toolJsonPatched
+$toolTranscriptLine = '[model-experience-repair] patcher: ' + $toolPlainLine
+$toolDuplicateText = $toolPlainLine + "`r`n" + $toolTranscriptLine + "`r`n"
+$toolResult = Get-LocalToolPolicyPatchResult $toolDuplicateText
+Assert ($null -ne $toolResult -and $toolResult.status -ceq 'patched') 'identical patcher and transcript copies are one tool-policy result'
+Assert ($null -eq (Get-LocalToolPolicyPatchResult 'no tool-policy patch report')) 'missing tool-policy report stays absent'
+foreach ($badCase in @(
+  @('hash', $toolPlainLine.Replace('218333c6', '318333c6')),
+  @('status', $toolPlainLine.Replace('"patched"', '"failed"')),
+  @('file', $toolPlainLine.Replace('".vite/build/app-server-host.js"', '"other.js"')),
+  @('field', $toolPlainLine.Replace('"sha256":', '"other":')),
+  @('suffix', $toolPlainLine.Replace('"status":"patched"', '"status":"patched" trailing')),
+  @('trailing-json', $toolPlainLine.Replace('"status":"patched"', '"status":"patched"} trailing {"ignored":true'))
+)) {
+  $rejected = $false
+  try { $null = Get-LocalToolPolicyPatchResult ($badCase[1] + "`n" + $toolTranscriptLine) } catch { $rejected = $true }
+  Assert $rejected ("malformed, mismatched or noncanonical tool-policy report is rejected: " + $badCase[0])
+}
+$rejected = $false
+try { $null = Get-LocalToolPolicyPatchResult ($toolPlainLine + "`n" + '[model-experience-repair] patcher: [codex-msix-patch-win] Local tool policy patch result: ' + $toolJsonAlready) } catch { $rejected = $true }
+Assert $rejected 'conflicting tool-policy results are rejected'
 $alreadyPatchedLog = "[codex-msix-patch-win] Node REPL trusted-paths patch result: already-patched`r`nother log line`r`n"
 $patchedLog = "heading`r`n[model-experience-repair] patcher: Node REPL trusted-paths patch result: patched`r`n"
 Assert ((Get-NodeReplTrustedPathsPatchResult $alreadyPatchedLog) -ceq 'already-patched') 'multiline transcript recognizes an already-patched result'

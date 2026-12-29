@@ -207,6 +207,22 @@ $fastWirePassed = Select-String -LiteralPath $state.transcriptPath -SimpleMatch 
 if (-not $fastWirePassed) { throw 'The repair transcript lacks a passing Fast request wire capture.' }
 
 if ($state.withProviderRouting) { Assert-DesktopProviderRouting -Package $package }
+if ($state.PSObject.Properties['patchToolGates'] -and $state.patchToolGates) {
+  if ([string]$package.Version -cne $state.targetVersion) { throw 'Local tool policy finalization requires the exact target package revision.' }
+  $verifyNode = Get-Command node.exe -ErrorAction Stop | Select-Object -First 1
+  $verifyScript = Join-Path $PSScriptRoot 'patch-tool-gates.cjs'
+  $verifyArchive = Join-Path $package.InstallLocation 'app\resources\app.asar'
+  if (-not (Test-Path -LiteralPath $verifyScript -PathType Leaf) -or -not (Test-Path -LiteralPath $verifyArchive -PathType Leaf)) {
+    throw 'Installed local tool policy verifier or archive is missing.'
+  }
+  $verifyOutput = @(& $verifyNode.Source $verifyScript '--verify-asar' $verifyArchive 2>&1)
+  if ($LASTEXITCODE -ne 0) { throw "Installed local tool policy verification failed: $($verifyOutput -join ' ')" }
+  $verifyReport = (($verifyOutput -join '').Trim()) | ConvertFrom-Json -ErrorAction Stop
+  if ($verifyReport.version -cne '26.1218.14179.0' -or $verifyReport.file -cne '.vite/build/app-server-host.js' -or
+      $verifyReport.status -cne 'verified' -or $verifyReport.sha256 -cne '218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f') {
+    throw 'Installed archive does not contain the verified local tool policy asset.'
+  }
+}
 $modelList = if (Get-DesktopFastReplayRequests $package.Version) {
   Test-DesktopFastReplay -Package $package
 } else {
@@ -224,6 +240,7 @@ $evidence = [ordered]@{
   fastWirePassed = [bool]$fastWirePassed
   modelList = $modelList
   providerRoutingChecked = [bool]$state.withProviderRouting
+  localToolPolicyChecked = [bool]($state.PSObject.Properties['patchToolGates'] -and $state.patchToolGates)
   strictVerificationExitCode = $strict.ExitCode
   strictStdoutPath = $strict.StdoutPath
   strictStderrPath = $strict.StderrPath
