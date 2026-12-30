@@ -344,7 +344,7 @@ function transform(source, profile) {
     candidates.push(...require('./patch-desktop-261029.cjs').layouts().find(layout => layout.version === '26.1215.5372.0').files);
     const desktop = candidates.find(entry => entry.file === relativePath(profile) && profile.sha256.includes(entry.sha256));
     if (desktop) {
-      for (const edits of [desktop.edits, desktop.edits.filter(edit => !edit.kind?.startsWith('startup-'))]) {
+      for (const edits of require('./patch-desktop-261029.cjs').desktopEditSets(desktop)) {
         states.push(edits.map(({before, after}) => [before, after]));
         states.push(edits.map(({before, after, legacyAfter}) => [before, legacyAfter ?? after]));
         states.push(edits.map(({before, after, legacyAfter}) => [before,

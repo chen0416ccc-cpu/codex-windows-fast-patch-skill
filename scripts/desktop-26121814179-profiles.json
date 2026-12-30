@@ -21,6 +21,26 @@
           "before": "isAvailable:({features:e})=>e.planSkill",
           "after": "isAvailable:()=>!0/*codex_windows_plan_bundled_plugin_available*/,installWhenMissing:!1",
           "legacyAfter": "isAvailable:({features:e})=>e.planSkill"
+        },
+        {
+          "kind": "automation-tier",
+          "before": "threadSource:\"automation\",dynamicTools:[],mockExperimentalField:null,experimentalRawEvents:!1,serviceTier:null",
+          "after": "threadSource:\"automation\",dynamicTools:[],mockExperimentalField:null,experimentalRawEvents:!1/*CWP_CRON_THREAD_TIER_V1*/"
+        },
+        {
+          "kind": "automation-tier",
+          "before": "model:m.model,effort:m.reasoningEffort,serviceTier:null,summary:tE.xk",
+          "after": "model:m.model,effort:m.reasoningEffort,/*CWP_CRON_TURN_TIER_V1*/summary:tE.xk"
+        },
+        {
+          "kind": "automation-tier",
+          "before": "let m=cE(r.appServerVersion,\"serviceTierForTurn\"),g=ua({responsesapiClientMetadata:{daybreak_propagation_release:String(e)",
+          "after": "let g=ua({responsesapiClientMetadata:{daybreak_propagation_release:String(e)"
+        },
+        {
+          "kind": "automation-tier",
+          "before": "cyberAccessProgram:d,serviceTier:m?void 0:null,serviceTierForTurn:m?\"default\":void 0,summary:tE.xk",
+          "after": "cyberAccessProgram:d,/*CWP_HEARTBEAT_TIER_V1*/summary:tE.xk"
         }
       ]
     },
