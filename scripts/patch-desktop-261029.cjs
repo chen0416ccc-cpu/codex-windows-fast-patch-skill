@@ -18,8 +18,9 @@ const desktop2612154371 = require('./desktop-2612154371-profiles.json');
 const desktop2612152850 = require('./desktop-2612152850-profiles.json');
 const desktop2612185643 = require('./desktop-2612185643-profiles.json');
 const desktop2612186710 = require('./desktop-2612186710-profiles.json');
+const desktop26121814179 = require('./desktop-26121814179-profiles.json');
 const { profiles: projectProfiles, relativePath: projectPath } = require('./patch-project-archive-state.cjs');
-const modelExperienceKinds = new Set(['custom-models', 'fast-request', 'fast-ui', 'ultra', 'ultra-host']);
+const modelExperienceKinds = new Set(['custom-models', 'fast-request', 'fast-ui', 'ultra', 'ultra-host', 'automation-tier']);
 
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -45,7 +46,7 @@ for (const {version, file, sha256} of variants) {
 function layouts() {
   return [manifest, desktop261103, desktop2611034239, desktop2611037773, desktop2611066628, desktop26112312889, desktop2612015006, desktop2612092770, desktop2612095187, desktop2612122500, desktop2612152850, { ...desktop2612154371,
     variants: routingLayouts,
-  }, desktop2612185643, desktop2612186710].flatMap(layout => [
+  }, desktop2612185643, desktop2612186710, desktop26121814179].flatMap(layout => [
     { version: layout.version, files: layout.files, native: layout.native },
     ...(layout.variants ?? []).map(variant => {
       const swap = profile => variant.files[profile.file] ? { ...profile, ...variant.files[profile.file] } : profile;
@@ -117,6 +118,17 @@ function localFastEdits(profile, selectedEdits = profile.edits) {
   return pairs;
 }
 
+// The shared host can already carry a full or marketplace-only repair from
+// before automation tier inheritance. Never accept a subset of the tier edits.
+function desktopEditSets(profile) {
+  const sets = [profile.edits, profile.edits.filter(edit => !edit.kind?.startsWith('startup-'))];
+  if (profile.edits.some(edit => edit.kind === 'automation-tier')) {
+    sets.push(...sets.map(edits => edits.filter(edit => edit.kind !== 'automation-tier')));
+  }
+  sets.push(selectEdits(profile, 'model-experience'));
+  return sets.filter(edits => edits.length);
+}
+
 function restoreState(source, profile) {
   if (source.includes('/*cwfp-routing-')) {
     const routing = require('./provider-6710.cjs');
@@ -147,8 +159,7 @@ function restoreState(source, profile) {
       assert.equal(hash(original), profile.sha256, 'Restored proxy-only file hash differs');
       return { original, appliedEdits: [proxyEdit], projectEdits: state.projectEdits };
     }
-    const legacyEdits = profile.edits.filter(edit => !edit.kind?.startsWith('startup-'));
-    for (const edits of [profile.edits, legacyEdits, selectEdits(profile, 'model-experience')].filter(edits => edits.length)) {
+    for (const edits of desktopEditSets(profile)) {
       let original = state.source;
       try {
         if (profile.localFast && original.includes(localFastTag)) {
@@ -203,7 +214,7 @@ function planFiles(root, models, scope = 'desktop') {
     if (!selectEdits(profile, scope).length) continue;
     assert(!targets.has(profile.file), 'Overlapping patch profiles');
     const input = fs.readFileSync(path.join(root, profile.file), 'utf8');
-    targets.set(profile.file, { file: profile.file, input, kinds: profile.edits.map(edit => edit.kind),
+    targets.set(profile.file, { file: profile.file, input, kinds: [...new Set(selectEdits(profile, scope).map(edit => edit.kind))],
       ...transform(input, profile, models, scope) });
   }
   const native = layout.native.map(profile => {
@@ -238,7 +249,7 @@ function patchFiles(root, backupRoot, models, checkOnly = false, scope = 'deskto
     status: target.status, kinds: target.kinds, sha256: hash(target.source) })), native: plan.native };
 }
 
-module.exports = { manifest, routingLayouts, layouts, resolveManifest, modelExperienceKinds, validateModels, restore, transform, planFiles, patchFiles };
+module.exports = { manifest, routingLayouts, layouts, resolveManifest, modelExperienceKinds, desktopEditSets, validateModels, restore, transform, planFiles, patchFiles };
 if (require.main === module) {
   if (process.argv.length === 4 && process.argv[2] === '--identify') {
     const has = file => fs.existsSync(path.join(process.argv[3], file));
@@ -246,7 +257,7 @@ if (require.main === module) {
     assert(matches.length <= 1, 'Ambiguous Desktop model assets. Inspect both archives before patching.');
     const version = matches[0]?.version;
     const split = version && layouts().findIndex(l => l.version === version) >= layouts().findIndex(l => l.version === desktop26112312889.version);
-    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version), desktop2612185643.version, desktop2612186710.version].includes(version);
+    const replay = ['26.1212.4238.0', '26.1215.4371.0', ...routingLayouts.map(l => l.version), desktop2612185643.version, desktop2612186710.version, desktop26121814179.version].includes(version);
     console.log(JSON.stringify({version: version || null, split: !!split, replay}));
     return;
   }

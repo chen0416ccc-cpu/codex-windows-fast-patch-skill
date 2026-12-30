@@ -20,7 +20,7 @@ New-Item -ItemType Directory -Path $logRoot, $resolvedOutputRoot -Force | Out-Nu
 $statePath = Join-Path $logRoot 'repair.transcript.txt.state.json'
 $transcriptPath = Join-Path $logRoot 'repair.transcript.txt'
 $source = [pscustomobject]@{ PackageFullName = 'OpenAI.Codex_26.1016.8120.0_x64__test'; Version = [version]'26.1016.8120.0' }
-$target = [pscustomobject]@{ PackageFullName = 'OpenAI.Codex_26.1016.8120.1_x64__test'; Version = [version]'26.1016.8120.1' }
+$target = [pscustomobject]@{ PackageFullName = 'OpenAI.Codex_26.1016.8120.1_x64__test'; Version = [version]'26.1016.8120.1'; InstallLocation = $resolvedOutputRoot }
 $recovery = [pscustomobject]@{ PackageFullName = 'OpenAI.Codex_26.1016.8120.2_x64__test'; Version = [version]'26.1016.8120.2' }
 $newer = [pscustomobject]@{ PackageFullName = 'OpenAI.Codex_26.1020.11127.0_x64__test'; Version = [version]'26.1020.11127.0' }
 $currentProcess = Get-Process -Id $PID
@@ -226,6 +226,11 @@ Assert ($tail.Count -gt 10) 'real transaction and cleanup statements extracted'
 $transaction = [scriptblock]::Create('try {' + [Environment]::NewLine + (($tail | ForEach-Object { $_.Extent.Text }) -join [Environment]::NewLine) + [Environment]::NewLine + '} catch ' + $mainTry.CatchClauses[0].Body.Extent.Text)
 function Write-Log([string]$Message) { $script:messages += $Message }
 function Start-AndValidateCodex { param($Package, $PatchedVersion) $script:validationCalls++ }
+$verifyFunction = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Assert-InstalledToolPolicy' }, $true)
+Assert ($null -ne $verifyFunction) 'installed tool policy verifier is available to the transaction'
+Invoke-Expression $verifyFunction.Extent.Text
+$script:toolPolicyFixtureCalls = 0
+function Assert-StagedToolPolicy { param([string]$AsarPath) $script:toolPolicyFixtureCalls++; if ($script:toolPolicyFixtureFails) { throw 'fixture policy mismatch' }; return 'fixture-policy-hash' }
 function Invoke-RecoverableMsixInstall {
   param($MsixPath, $RecoveryMsixPath, $ValidateInstalledPackage, $PackageName)
   $script:transactionCalls++
@@ -253,10 +258,13 @@ $patchedMsix = 'fixture-patched.msix'; $recoveryMsix = 'fixture-recovery.msix'
 $tempRoot = Join-Path $root 'temp'; $tempSentinelId = 'fixture-temp'
 $sentinel = Join-Path $resolvedOutputRoot '.codex-model-experience-repair'; $sentinelId = 'fixture-run'
 [IO.File]::WriteAllText($sentinel, $sentinelId)
+New-Item -ItemType Directory -Force -Path (Join-Path $resolvedOutputRoot 'app\resources') | Out-Null
+[IO.File]::WriteAllText((Join-Path $resolvedOutputRoot 'app\resources\app.asar'), 'fixture-archive')
 foreach ($scenario in @('success', 'cleanup-error', 'recovery', 'original-retained', 'keep-artifacts', 'predeploy-checkpoint-error', 'postdeploy-checkpoint-error')) {
   $script:RepairDeploymentState = New-FixtureState
   $script:RepairCheckpointFailed = $false
   $script:cleanupCalls = 0; $script:validationCalls = 0; $script:transactionCalls = 0; $script:messages = @()
+  $script:toolPolicyFixtureCalls = 0; $script:toolPolicyFixtureFails = $false; $PatchToolGates = $false
   $script:fixtureLock = $null
   $script:lockAfterAcceptance = $scenario -eq 'postdeploy-checkpoint-error'
   $script:failCleanup = $scenario -eq 'cleanup-error'
@@ -275,7 +283,8 @@ foreach ($scenario in @('success', 'cleanup-error', 'recovery', 'original-retain
     Assert (-not $saved.acceptancePassed) 'blocked deployment cannot persist successful acceptance'
     continue
   }
-  Assert ($script:validationCalls -eq 1) "$scenario invokes validation callback"
+    Assert ($script:validationCalls -eq 1) ($scenario + ' invokes validation callback')
+  Assert ($script:toolPolicyFixtureCalls -eq 0) ($scenario + ' does not verify a tool policy unless requested')
   if ($scenario -eq 'postdeploy-checkpoint-error') {
     Assert ($null -eq $failure -and $script:cleanupCalls -eq 0 -and $script:RepairDeploymentState.acceptancePassed) 'post-deployment I/O failure keeps accepted artifacts without reporting an install failure'
     Assert ($script:RepairDeploymentState.cleanupStatus -eq 'retained-checkpoint-error' -and -not $saved.acceptancePassed) 'missing durable acceptance requires transcript review instead of silent cleanup'
@@ -291,6 +300,27 @@ foreach ($scenario in @('success', 'cleanup-error', 'recovery', 'original-retain
     Assert ($script:cleanupCalls -eq 0 -and $saved.cleanupStatus -eq 'retained-requested') 'KeepArtifacts retains builds without a cleanup failure'
   } else {
     Assert ($null -eq $failure -and $script:cleanupCalls -eq 2 -and $saved.cleanupStatus -eq 'removed') 'success records verified completion after guarded cleanup'
+  }
+}
+
+foreach ($scenario in @('target-success', 'mismatch', 'recovery')) {
+  $script:RepairDeploymentState = New-FixtureState
+  $script:RepairCheckpointFailed = $false; $script:cleanupCalls = 0; $script:validationCalls = 0; $script:transactionCalls = 0
+  $script:toolPolicyFixtureCalls = 0; $script:toolPolicyFixtureFails = $scenario -eq 'mismatch'; $PatchToolGates = $true
+  $script:fixtureLock = $null; $script:lockAfterAcceptance = $false; $script:failCleanup = $false
+  $failure = $null; $KeepArtifacts = $true
+  $installed = if ($scenario -eq 'recovery') { $recovery } else { $target }
+  $script:fixtureOutcome = [pscustomobject]@{ Success = $scenario -notin @('mismatch','recovery'); Recovered = $scenario -eq 'recovery'; Package = $installed; Error = 'fixture rejection' }
+  Write-RepairDeploymentState $statePath $script:RepairDeploymentState
+  try { . $transaction } finally { }
+  $saved = Read-RepairDeploymentState $statePath
+  if ($scenario -eq 'target-success') {
+    Assert ($script:toolPolicyFixtureCalls -eq 1 -and $script:validationCalls -eq 1 -and $null -eq $failure) "tool policy is checked once on the installed target before normal acceptance: verify=$($script:toolPolicyFixtureCalls) launch=$($script:validationCalls) failure=$failure"
+    Assert ($saved.patchToolGates -and $saved.acceptancePassed) 'tool policy scope survives checkpoint round trips'
+  } elseif ($scenario -eq 'recovery') {
+    Assert ($script:toolPolicyFixtureCalls -eq 0 -and $script:validationCalls -eq 1 -and $null -ne $failure -and -not $saved.acceptancePassed) "recovery never attributes the policy check to the reverted package: verify=$($script:toolPolicyFixtureCalls) launch=$($script:validationCalls) failure=$failure state=$($saved.stage)"
+  } else {
+    Assert ($script:toolPolicyFixtureCalls -ge 1 -and $script:validationCalls -eq 0 -and $null -ne $failure -and -not $saved.acceptancePassed) 'installed policy mismatch blocks normal launch acceptance'
   }
 }
 

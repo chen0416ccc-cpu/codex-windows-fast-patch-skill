@@ -9,6 +9,7 @@ param(
   [string]$PreparedTranscriptPath,
   [string[]]$CustomModels = @('gpt-6-astra', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'),
   [switch]$WithProviderRouting,
+  [switch]$PatchToolGates,
   [switch]$KeepArtifacts,
   [string]$DataRoot,
   [ValidatePattern('^[0-9A-F]{64}$')][string]$ExpectedSourceFingerprint
@@ -253,6 +254,59 @@ function Test-FileContainsAsciiText {
   } finally {
     $stream.Dispose()
   }
+}
+
+function Assert-StagedToolPolicy {
+  param([Parameter(Mandatory = $true)][string]$AsarPath)
+  $node = Get-Command node.exe -ErrorAction Stop | Select-Object -First 1
+  $verifyScript = Join-Path $PSScriptRoot 'patch-tool-gates.cjs'
+  if (-not (Test-Path -LiteralPath $verifyScript -PathType Leaf)) { throw 'Local tool policy verifier is missing.' }
+  $raw = @(& $node.Source $verifyScript '--verify-asar' $AsarPath 2>&1)
+  if ($LASTEXITCODE -ne 0) { throw "Staged local tool policy verification failed: $($raw -join ' ')" }
+  $report = (($raw -join '').Trim()) | ConvertFrom-Json -ErrorAction Stop
+  if ($report.version -cne '26.1218.14179.0' -or $report.file -cne '.vite/build/app-server-host.js' -or
+      $report.status -cne 'verified' -or $report.sha256 -cne '218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f') {
+    throw 'Staged local tool policy report does not match the pinned final asset.'
+  }
+  return $report.sha256
+}
+
+function Assert-InstalledToolPolicy {
+  param([Parameter(Mandatory = $true)][string]$InstallLocation)
+  $archive = Join-Path $InstallLocation 'app\resources\app.asar'
+  if (-not (Test-Path -LiteralPath $archive -PathType Leaf)) { throw 'Installed app.asar is missing for tool-policy verification.' }
+  $null = Assert-StagedToolPolicy $archive
+  return $true
+}
+
+function Get-LocalToolPolicyPatchResult {
+  param([string]$Text)
+  $label = 'Local tool policy patch result:'
+  $lines = @([regex]::Matches($Text, '(?m)^.*' + [regex]::Escape($label) + '[^\r\n]*\r?$') | ForEach-Object { $_.Value })
+  if ($lines.Count -eq 0) { return $null }
+  $reports = @{}
+  foreach ($line in $lines) {
+    $json = $line.Substring($line.IndexOf($label, [StringComparison]::Ordinal) + $label.Length).Trim()
+    if (-not $json.StartsWith('{') -or -not $json.EndsWith('}')) { throw 'Malformed local tool-policy patch report.' }
+    $report = $json | ConvertFrom-Json -ErrorAction Stop
+    if ($report -isnot [Management.Automation.PSCustomObject]) { throw 'Local tool-policy patch report is not a JSON object.' }
+    $fields = @($report.PSObject.Properties.Name)
+    if ($fields.Count -ne 4 -or @($fields | Where-Object { $_ -cnotin @('file', 'sha256', 'status', 'version') }).Count -ne 0) {
+      throw 'Local tool-policy patch report has an unexpected field set.'
+    }
+    if ($report.version -cne '26.1218.14179.0' -or $report.file -cne '.vite/build/app-server-host.js' -or
+        $report.sha256 -cne '218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f' -or
+        $report.status -cnotin @('patched', 'already-patched')) {
+      throw 'Local tool-policy patch report does not match the pinned final asset.'
+    }
+    $canonical = '{"version":"26.1218.14179.0","file":".vite/build/app-server-host.js","status":"' + $report.status + '","sha256":"218333c604fd7585d218853ac0c93e96de6a038d515c5bf1df08f1fa4e06907f"}'
+    if ($json -cne $canonical) { throw 'Local tool-policy patch report differs from the canonical patcher output.' }
+    $signature = $report.version + '|' + $report.file + '|' + $report.status + '|' + $report.sha256
+    if (-not $reports.ContainsKey($signature)) { $reports[$signature] = $report }
+  }
+  if ($reports.Count -ne 1) { throw 'Conflicting local tool-policy patch reports.' }
+  # The patcher console log and Start-Transcript both contain the same report.
+  return @($reports.Values)[0]
 }
 
 function Get-NodeReplTrustedPathsPatchResult {
@@ -788,6 +842,7 @@ try {
     CleanupWindowsSdkAfterInstall = $false
     VerifyFastModeRequest = $true
     WithProviderRouting = [bool]$WithProviderRouting
+    PatchToolGates = [bool]$PatchToolGates
     OutputRoot = $patchOutput
     AsarWorkRoot = $tempRoot
     CustomModels = $CustomModels
@@ -821,6 +876,13 @@ try {
   if ([bool]($patchText -match 'Provider routing patch result:') -ne [bool]$WithProviderRouting) {
     throw 'The prepared package routing scope differs from the current repair request.'
   }
+  if ($PatchToolGates -and $WithProviderRouting) { throw 'Local tool policy and provider routing are separate repair scopes.' }
+  # The console log and transcript each carry the report; accept only identical copies.
+  $toolGateResult = Get-LocalToolPolicyPatchResult $patchText
+  if ($PatchToolGates) {
+    if ($preparedPatchText -and $null -eq $toolGateResult) { throw 'A prepared build cannot acquire new local tool-policy edits.' }
+    if ($null -eq $toolGateResult) { throw 'The full repair lacks one complete, pinned local tool-policy patch report.' }
+  } elseif ($null -ne $toolGateResult) { throw 'The prepared package tool-policy scope differs from the current repair request.' }
   $trustedPathsResult = Get-NodeReplTrustedPathsPatchResult $patchText
   if (-not $trustedPathsResult) {
     throw 'Full non-phone patch report has no recognized Node REPL trusted-path result.'
@@ -840,6 +902,7 @@ try {
     throw "The staged app.asar does not contain the external trust-path contract marker: $stagedAsar"
   }
   Write-Log "staged app.asar trusted-path contract verified: patcher=$trustedPathsResult"
+  if ($PatchToolGates) { Write-Log "staged local tool policy verified: $(Assert-StagedToolPolicy $stagedAsar)" }
   if ($ResumePreparedBuild) {
     $expectedPreparedStop = ($patchText -match 'failed: A current-user code-signing certificate for the package publisher was not found:') -or
       ($patchText -match 'failed: The installed app\.asar lost its external trust-path contract, but the current patch run did not repair it\.')
@@ -903,6 +966,7 @@ try {
   Assert-RepairSourceUnchanged (Get-CodexPackage) $identitySid $ExpectedSourceFingerprint
 
   $script:RepairDeploymentState.recoveryPackageFullName = ([string]$package.PackageFullName).Replace("_$($package.Version)_", "_${recoveryVersion}_")
+  $script:RepairDeploymentState['patchToolGates'] = [bool]$PatchToolGates
   $script:RepairDeploymentState.stage = 'deploying'
   # Fail closed here: the next call can shut down Desktop.
   Save-RepairCheckpoint
@@ -910,6 +974,9 @@ try {
     param($installed)
     $script:RepairDeploymentState.stage = if ($installed.PackageFullName -ceq $script:RepairDeploymentState.targetPackageFullName) { 'verifying' } else { 'recovering' }
     Save-RepairCheckpoint -AfterDeployment
+    if ($PatchToolGates -and $installed.PackageFullName -ceq $script:RepairDeploymentState.targetPackageFullName) {
+      $null = Assert-InstalledToolPolicy $installed.InstallLocation
+    }
     Start-AndValidateCodex -Package $installed -PatchedVersion $patchedInfo.Version
   }
   $outcome = Invoke-RecoverableMsixInstall -MsixPath $patchedMsix -RecoveryMsixPath $recoveryMsix -ValidateInstalledPackage $validateInstalled -PackageName 'OpenAI.Codex'

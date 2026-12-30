@@ -39,3 +39,23 @@ foreach ($option in @('PatchThreadAutomations', 'AddLocalPluginMarketplace', 'Ve
   Check-Options @('OnlyThreadAutomations', $option) $true
 }
 Write-Output "Thread automation option checks passed: $checks"
+foreach ($name in @('OnlyToolGates', 'PatchToolGates')) {
+  if ($names -notcontains $name) { throw "Missing tool-policy option: $name" }
+  $defaults = @(& ([scriptblock]::Create($ast.ParamBlock.Extent.Text + "`n[bool]`$$name")))
+  $index = [array]::IndexOf($names, $name)
+  if ($defaults[$index]) { throw "$name must remain opt-in" }
+  $checks++
+}
+Check-Options @('OnlyToolGates') $false
+Check-Options @('PatchToolGates') $false
+Check-Options @('FullSelectedMode', 'PatchToolGates') $false
+foreach ($option in $names | Where-Object { $_ -notin @('OnlyToolGates', 'PatchToolGates') }) {
+  Check-Options @('OnlyToolGates', $option) $true
+}
+foreach ($option in $names | Where-Object { $_ -notin @('PatchToolGates', 'OnlyToolGates', 'AddLocalPluginMarketplace', 'VerifyFastModeRequest') }) {
+  Check-Options @('PatchToolGates', $option) $true
+}
+foreach ($option in @('AddLocalPluginMarketplace', 'VerifyFastModeRequest')) { Check-Options @('PatchToolGates', $option) $false }
+Check-Options @('OnlyToolGates', 'PatchToolGates') $true
+$checks += 4
+Write-Output "Tool policy option checks passed: $checks"

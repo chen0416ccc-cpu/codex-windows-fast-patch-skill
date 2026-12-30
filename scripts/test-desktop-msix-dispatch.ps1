@@ -31,7 +31,7 @@ function Invoke-NpxAsar([string]$Action,[string]$Source,[string]$Target) {
 $CustomModels=@('fixture-model')
 $DryRun=$true
 $LogPrefix='fixture'
-$names=@($ast.ParamBlock.Parameters.Name.VariablePath.UserPath|Where-Object{$_ -like 'Only*' -or $_ -like 'Patch*'})
+$names=@($ast.ParamBlock.Parameters.Name.VariablePath.UserPath|Where-Object{($_ -like 'Only*' -or $_ -like 'Patch*') -and $_ -ne 'OnlyToolGates'})
 $checks=0
 $variants = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'desktop-2612155372-model-variants.json') -Raw | ConvertFrom-Json
 $sevenPaths = @('26.1215.4371.0','26.1215.5372.0') + @($variants.version)
@@ -56,22 +56,22 @@ try {
     if(-not $entry){throw "Dispatcher skipped the pinned $mode profile"}
     $desktopLine = @($entry | Where-Object { $_ -match '^(Pinned desktop|Model Experience pinned desktop)' })[0]
     $version = if ($desktopLine) { ($desktopLine.Substring($desktopLine.IndexOf(':')+1) | ConvertFrom-Json).version }
-    $needsFast = $mode -in @('full','models','full-heartbeat') -and ($version -in $sevenPaths -or $version -in @('26.1212.4238.0','26.1218.5643.0','26.1218.6710.0'))
+    $needsFast = $mode -in @('full','models','full-heartbeat') -and ($version -in $sevenPaths -or $version -in @('26.1212.4238.0','26.1218.5643.0','26.1218.6710.0','26.1218.14179.0'))
     $replays=@($reports | Where-Object {$_ -like 'Desktop Fast fixture replay: *'})
     if($replays.Count -ne [int]$needsFast){throw "Unexpected Desktop Fast replay count for $mode"}
     if($needsFast){
       $fast=($replays[0].Substring('Desktop Fast fixture replay: '.Length)|ConvertFrom-Json).desktopFast
-      $expectedUi = if ($version -in @('26.1218.5643.0','26.1218.6710.0')) {1} else {6}
-      $expectedReq = if ($version -in @('26.1218.5643.0','26.1218.6710.0')) {1} elseif ($version -in $sevenPaths) {7} else {4}
+      $expectedUi = if ($version -in @('26.1218.5643.0','26.1218.6710.0','26.1218.14179.0')) {1} else {6}
+      $expectedReq = if ($version -in @('26.1218.5643.0','26.1218.6710.0','26.1218.14179.0')) {1} elseif ($version -in $sevenPaths) {7} else {4}
       if($fast.ui -ne $expectedUi -or $fast.requests -ne $expectedReq -or $fast.explicitFast -ne 'priority'){throw 'Incomplete Desktop Fast replay'}
       $checks++
     }
     foreach($line in $entry) {
       $report=$line.Substring($line.IndexOf(':')+1)|ConvertFrom-Json
       if($report.file) {
-        if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2770.0','26.1209.5187.0','26.1212.2500.0','26.1215.2850.0','26.1215.4371.0','26.1215.5372.0','26.1218.5643.0','26.1218.6710.0') -and $report.status -eq 'already-open-native')){throw 'Unexpected original heartbeat status'}
+        if($report.status -ne 'patched' -and -not ($report.version -in @('26.1201.5006.0','26.1209.2770.0','26.1209.5187.0','26.1212.2500.0','26.1215.2850.0','26.1215.4371.0','26.1215.5372.0','26.1218.5643.0','26.1218.6710.0','26.1218.14179.0') -and $report.status -eq 'already-open-native')){throw 'Unexpected original heartbeat status'}
       } else {
-        if(@($report.files|Where-Object status -ne 'patched').Count){throw 'Original desktop files were not patched'}
+        $changed=@($report.files|Where-Object status -eq 'patched'); if($changed.Count -eq 0){throw 'Original desktop files were not patched'}; if(@($changed | Where-Object { $_.file -eq '.vite/build/app-server-host.js' }).Count -gt 0){throw 'Tool policy asset was unexpectedly run through desktop layout patcher'}
         if($mode -eq 'models' -and @($report.files.kinds|Where-Object{$_ -eq 'trusted-paths'}).Count){throw 'Model-only mode included trust edits'}
         if($mode -eq 'marketplace' -and $report.files.Count -ne 1){throw 'Marketplace-only mode changed unrelated files'}
       }

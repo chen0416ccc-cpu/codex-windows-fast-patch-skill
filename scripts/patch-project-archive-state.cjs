@@ -254,11 +254,17 @@ const desktop2612185643Projects = require('./project-2612185643-profiles.json');
 profiles.push(...desktop2612185643Projects);
 const desktop2612186710Projects = require('./project-2612186710-profiles.json');
 profiles.push(...desktop2612186710Projects);
+const desktop26121814179Projects = require('./project-26121814179-profiles.json');
+profiles.push(...desktop26121814179Projects);
 
 function selectProfiles(hasFile) {
   if (hasFile(relativePath(desktop2612186710Projects[1]))) {
     if (!desktop2612186710Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
     return desktop2612186710Projects;
+  }
+  if (hasFile(relativePath(desktop26121814179Projects[1]))) {
+    if (!desktop26121814179Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
+    return desktop26121814179Projects;
   }
   if (hasFile(relativePath(desktop2612185643Projects[1]))) {
     if (!desktop2612185643Projects.every(profile => hasFile(relativePath(profile)))) throw new Error('Expected one complete project/archive layout');
@@ -334,10 +340,11 @@ function transform(source, profile) {
     candidates.push(...require('./desktop-2612152850-profiles.json').files);
     candidates.push(...require('./desktop-2612185643-profiles.json').files);
     candidates.push(...require('./desktop-2612186710-profiles.json').files);
+    candidates.push(...require('./desktop-26121814179-profiles.json').files);
     candidates.push(...require('./patch-desktop-261029.cjs').layouts().find(layout => layout.version === '26.1215.5372.0').files);
     const desktop = candidates.find(entry => entry.file === relativePath(profile) && profile.sha256.includes(entry.sha256));
     if (desktop) {
-      for (const edits of [desktop.edits, desktop.edits.filter(edit => !edit.kind?.startsWith('startup-'))]) {
+      for (const edits of require('./patch-desktop-261029.cjs').desktopEditSets(desktop)) {
         states.push(edits.map(({before, after}) => [before, after]));
         states.push(edits.map(({before, after, legacyAfter}) => [before, legacyAfter ?? after]));
         states.push(edits.map(({before, after, legacyAfter}) => [before,

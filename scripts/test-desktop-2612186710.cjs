@@ -13,10 +13,11 @@ const project = require('./patch-project-archive-state.cjs');
 const {patchSource} = require('./patch-node-repl-proxy-env.cjs');
 
 const root = process.argv[2];
-assert(root, 'Pass extracted originals for Desktop 26.1218.6710.0');
+assert(root, 'Pass extracted originals for Desktop 26.1218.6710.0 or 26.1218.14179.0');
 const models = ['fixture-model'];
 const plan = desktop.planFiles(root, models);
-assert.equal(plan.version, '26.1218.6710.0');
+const expected = fs.existsSync(path.join(root, 'webview/assets/async/509236.1786ba97b3.js')) ? '26.1218.14179.0' : '26.1218.6710.0';
+assert.equal(plan.version, expected);
 assert.equal(plan.targets.length, 5);
 assert.equal(plan.native.length, 5);
 const layout = desktop.layouts().find(p => p.version === plan.version);
@@ -49,6 +50,60 @@ function checkUi(source) {
   const enabled = evaluate('(' + fn[0] + ')');
   for (const value of [null, undefined, 'unknown', 'chatgpt', 'personalAccessToken', 'amazonBedrock', 'apikey']) {
     assert.equal(enabled(value), ['chatgpt', 'personalAccessToken', 'amazonBedrock', 'apikey'].includes(value));
+  }
+}
+
+async function automationRequests(host, supportsTurnTier) {
+  const m = {model: 'fixture-model', reasoningEffort: 'high'};
+  const slice = (start, end) => {
+    const i = host.indexOf(start), j = host.indexOf(end, i);
+    assert(i >= 0 && j > i, start);
+    return host.slice(i, j);
+  };
+  // Run the actual request builders, before additional context is attached.
+  const thread = slice('o={model:m.model,modelProvider:null,cwd:e', ';return s.startThread(o)').slice(2);
+  const cron = slice('let X=ua({threadId:W,', ',{automationRun:').slice('let X=ua('.length);
+  const hb = slice('async function({shouldPropagate:e,automation:t', ',{automationRun:');
+  const tE = {gH: () => 'flags', xk: 'auto'};
+  const params = [
+    await evaluate('(async () => (' + thread + '))()', {m, tE, e: 'cwd', F: {}, n: {}, i: {},
+      uX: {k: async () => ({})}, t: {}, s: {}, g: {}, O: 'instructions'}),
+    evaluate('(' + cron + ')', {m, tE, W: 'thread', t: 'scheduled', B: {cwd: 'cwd'}, V: {},
+      G: null, K: null, J: []}),
+    await evaluate('(' + hb + ');return g})', {tE, cE: () => supportsTurnTier, ua: value => value})({
+      appServerConnection: {}, threadId: 'thread', runTrigger: 'scheduled', model: m.model,
+      effort: m.reasoningEffort, collaborationMode: {mode: 'default'},
+    }),
+  ];
+  return JSON.parse(JSON.stringify(params));
+}
+
+async function checkAutomationTiers({input, source}, profile) {
+  const tier = profile.edits.filter(e => e.kind === 'automation-tier');
+  const prior = tier.reduce((text, edit) => text.replace(edit.after, edit.before), source);
+  assert.equal(desktop.transform(prior, profile, models).source, source);
+  const targeted = desktop.transform(input, profile, models, 'model-experience').source;
+  assert.equal(desktop.restore(targeted, profile), input);
+  assert.equal(desktop.transform(prior, profile, models, 'model-experience').source, source);
+  assert.equal(desktop.transform(prior, profile, models, 'bundled-marketplace').source, prior);
+  for (const edit of tier) {
+    assert.throws(() => desktop.restore(source.replace(edit.after, edit.before), profile), /Unsupported/);
+  }
+  for (const supported of [true, false]) {
+    const expected = await automationRequests(input, supported);
+    const [thread, cron, heartbeat] = expected;
+    assert.equal(thread.serviceTier, null);
+    assert.equal(cron.serviceTier, null);
+    assert.equal(heartbeat.turnTrigger, 'automation_heartbeat_scheduled');
+    if (supported) assert.equal(heartbeat.serviceTierForTurn, 'default');
+    else assert.equal(heartbeat.serviceTier, null);
+    for (const params of expected) {
+      delete params.serviceTier;
+      delete params.serviceTierForTurn;
+    }
+    for (const host of [source, targeted]) {
+      assert.deepEqual(await automationRequests(host, supported), expected);
+    }
   }
 }
 
@@ -87,6 +142,9 @@ function checkSharedHost(target) {
 async function main() {
   for (const target of plan.targets) {
     const profile = layout.files.find(p => p.file === target.file);
+    if (plan.version === '26.1218.14179.0' && target.kinds.includes('startup-renderer-diagnostics')) {
+      await checkAutomationTiers(target, profile);
+    }
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'desktop-syntax-'));
     const file = path.join(scratch, 'check.mjs');
     try {

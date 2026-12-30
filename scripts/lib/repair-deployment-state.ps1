@@ -79,6 +79,9 @@ function Assert-RepairDeploymentState {
   if ('withProviderRouting' -in $fields -and $State.withProviderRouting -isnot [bool]) {
     throw 'Provider routing selection must be a boolean.'
   }
+  if ('patchToolGates' -in $fields -and $State.patchToolGates -isnot [bool]) {
+    throw 'Local tool policy selection must be a boolean.'
+  }
   if ('keepArtifacts' -in $fields -and $State.keepArtifacts -isnot [bool]) {
     throw 'Repair artifact retention must be a boolean.'
   }
