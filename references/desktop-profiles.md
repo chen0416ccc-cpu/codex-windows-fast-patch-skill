@@ -43,7 +43,7 @@ The proxy-only mode pins separate archive and launcher hashes for Desktop `26.12
 
 Desktop `26.1218.5643.0` (Chrome `26.1218.42203`) and `26.1218.6710.0` (Chrome `26.1218.51550`) support full, model-only and proxy-only repairs. Verify each Chrome host against its own digest and the package alias. Both versions share the 9514 manifest installer. Run `test-desktop-2612185643.cjs` or `test-desktop-2612186710.cjs` on the matching original assets. Each consolidated Fast bundle has one UI and one request path.
 
-Desktop `26.1218.14179.0` supports proxy-only repair. Its Chrome plugin `26.1218.102019` uses the same manifest installer as 6710 with a new native host. Run `-StrictVerifyOnly` and the proxy-only dry run independently. A full repair can still report `unsupported-app-layout` on this build.
+Desktop `26.1218.14179.0` (Chrome `26.1218.102019`) and `26.1218.20922.0` (Chrome `26.1218.151242`) support proxy-only repair. Each uses the same manifest installer as 6710 with a distinct native host. Run `-StrictVerifyOnly` and the proxy-only dry run independently of the full repair check. A full repair can report `unsupported-app-layout` while the proxy-only check passes.
 
 Check the parent and child process environments first. If the Windows parent has proxies and the live `node_repl.exe --require-browser-access` child lacks them, run `-OnlyNodeReplProxyEnv -DryRun` on the original package. This checks the rebuilt app archive in scratch space. Browser service recognition and Windows enumeration are separate checks. Verify the live child's connections during a browser request before reporting proxy coverage.
 
